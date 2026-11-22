@@ -20,6 +20,8 @@ namespace SCPSL_ModPatch.PatchUtils
         public string cleanLauncherPath = string.Empty;
         public string? cleanLauncherUrl = null;
         public int metadataVersion;
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public byte? buildTypeOverride = null;
         public MethodsInfo methods = new();
 
         public override string ToString()
@@ -62,6 +64,7 @@ namespace SCPSL_ModPatch.PatchUtils
     {
         public string name = "GameCore.Version$$.cctor";
         public bool autoFindOffsets = false;
+        public bool hasDemoBuildTypes = false;
         public int majorOffset;
         public int minorOffset;
         public int revisionOffset;

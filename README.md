@@ -8,6 +8,7 @@ Note that servers with `online_mode` enabled in the config will not permit modif
 
 | Game version | Release |
 |:-------------|:--------|
+| `15.0.0 private-beta` | Megapatch III |
 | `14.x.x` | Heavy Duty |
 | `13.x.x` | Refracted Reality |
 | `12.x.x` | Mimicry |
@@ -81,3 +82,4 @@ Join the community on [Discord](https://discord.gg/HVpmehSGBY).
 1. [Il2CppDumper](https://github.com/Perfare/Il2CppDumper) for IL2CPP information.
 2. [unlicense](https://github.com/ergrelet/unlicense) for protected-DLL unpacking.
 3. [Fasm.NET](https://github.com/JamesMenetrey/Fasm.NET) for native assembly support.
+4. LibCpp2IL and Cpp2IL.Core for the optional v39 managed inspection DLL export. [Cpp2IL](https://github.com/SamboyCoding/Cpp2IL) · [Fixture results](qualification/MetadataV39/README.md)

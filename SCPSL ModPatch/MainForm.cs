@@ -317,7 +317,8 @@ namespace SCPSL_ModPatch
             ChangeVersionForm changeVersionForm;
             try
             {
-                changeVersionForm = new ChangeVersionForm(_gameVersion.Value);
+                changeVersionForm = new ChangeVersionForm(_gameVersion.Value,
+                    Il2cppLoadedVersionRange.methods.gameVersionMethod?.hasDemoBuildTypes == true);
             }
             catch (Exception ex)
             {

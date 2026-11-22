@@ -1,3 +1,4 @@
+// Comments are valid in this JSON file
 {
   "versionRanges": [
     {
@@ -324,9 +325,9 @@
       }
     },
     {
-      "versionRange": "14.1.3 – Current",
+      "versionRange": "14.1.3 – 14.2.9",
       "versionFrom": "14.1.3",
-      "versionTo": "Current",
+      "versionTo": "14.2.9",
       "cleanLauncherPath": "./clean_launchers/6000.0.43f1/SCPSL.exe",
       "cleanLauncherUrl": "https://raw.githubusercontent.com/AnomalyLabsIO/SCPSL-ModPatch/refs/heads/master/Shared_Files/clean_launchers/6000.0.43f1/SCPSL.exe",
       "metadataVersion": 31,
@@ -370,6 +371,57 @@
           "minorOffset": 170,
           "revisionOffset": 188,
           "typeOffset": 224
+        }
+      }
+    },
+    { // Targets the updated 2026-11-15 private beta demo build; other 15.0 binaries need verification.
+      "versionRange": "15.0.0 (private-beta)",
+      "gameAssemblySha256": "6C2D84AE1231768770DD6FE7E3A95D027C8442907F2E2E17F953C57644962157",
+      "buildTypeOverride": 0,
+      "cleanLauncherPath": "./clean_launchers/6000.4.11f1/SCPSL.exe",
+      "cleanLauncherUrl": "https://raw.githubusercontent.com/AnomalyLabsIO/SCPSL-ModPatch/refs/heads/master/Shared_Files/clean_launchers/6000.4.11f1/SCPSL.exe",
+      "metadataVersion": 39,
+      "methods": {
+        "patchMethods": [
+          {
+            "name": "LauncherCommunicator$$.cctor",
+            "patchPattern": "40 53 48 83 EC 20",
+            "patchData": "[RET]",
+            "patchSize": 2
+          },
+          {
+            "name": "SimpleMenu.<StartLoad>d__5$$MoveNext",
+            "patchData": "31 D2",
+            "patchSize": 12,
+            "patchPattern": "48 8B 08 48 8B 51 08 48 85 D2 78 07"
+          },
+          {
+            "name": "SimpleMenu.<StartLoad>d__5$$MoveNext",
+            "patchData": "B801000000",
+            "patchSize": 13,
+            "patchPattern": "48 8B 80 B8 00 00 00 48 8B 50 08 8B 02"
+          },
+          {
+            "name": "CentralAuth.CentralAuthManager$$Authentication",
+            "patchData": "[RET]",
+            "patchSize": 3,
+            "patchPattern": "48 8B C4 53 56 57 41 54 41 55 41 56 41 57 48 81 EC"
+          },
+          {
+            "name": "Centrals.CentralServer$$Init",
+            "patchPattern": "3E 3E 3E 3E 3E 3E 40 53 56 57 41 54 41 55 41 56 41 57 48 81 EC",
+            "patchData": "[RET]",
+            "patchSize": 8
+          }
+        ],
+        "gameVersionMethod": {
+          "name": "GameCore.Version$$.cctor",
+          "autoFindOffsets": true,
+          "majorOffset": 108,
+          "minorOffset": 126,
+          "revisionOffset": 144,
+          "typeOffset": 180,
+          "hasDemoBuildTypes": true
         }
       }
     }

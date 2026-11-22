@@ -223,7 +223,7 @@ namespace SCPSL_ModPatch.PatchUtils
             return candidates[0];
         }
 
-        private static (string Name, bool Auto, int Major, int Minor, int Revision, int Type)? ReaderIdentity(VersionRangeInfo target)
+        private static (string Name, bool Auto, int Major, int Minor, int Revision, int Type, bool DemoTypes)? ReaderIdentity(VersionRangeInfo target)
         {
             GameVersionMethodInfo? reader = target.methods.gameVersionMethod;
             if (reader == null)
@@ -233,7 +233,7 @@ namespace SCPSL_ModPatch.PatchUtils
                 reader.autoFindOffsets ? 0 : reader.majorOffset,
                 reader.autoFindOffsets ? 0 : reader.minorOffset,
                 reader.autoFindOffsets ? 0 : reader.revisionOffset,
-                reader.autoFindOffsets ? 0 : reader.typeOffset);
+                reader.autoFindOffsets ? 0 : reader.typeOffset, reader.hasDemoBuildTypes);
         }
 
         /// <summary>

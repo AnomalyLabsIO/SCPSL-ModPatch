@@ -287,6 +287,21 @@ namespace SCPSL_ModPatch.PatchUtils
                     throw new InvalidDataException($"Couldn't prepare patch ({patchMethod.name}): {ex.Message} No patches were applied.", ex);
                 }
             }
+            if (_versionRangeInfo.buildTypeOverride is byte nativeType)
+            {
+                GameVersionMethodInfo reader = _versionRangeInfo.methods.gameVersionMethod
+                    ?? throw new InvalidDataException("buildTypeOverride requires gameVersionMethod.");
+                if (UsesLegacyVersionReader)
+                    throw new NotSupportedException("buildTypeOverride requires a modern version-type byte.");
+                GameVersion.VersionType type = GameVersion.DecodeNativeType(nativeType, reader.hasDemoBuildTypes);
+                if (reader.autoFindOffsets)
+                    AutoFindGameVersionOffsets();
+                VerifyGameVersionReader();
+                int offset = checked(GetOffsetFromFuncName(reader.name) + reader.typeOffset);
+                string name = reader.name + " (build type override)";
+                plan.Add(name, offset, 1, new[] { nativeType });
+                outcomes.Add(new PatchOutcome(name, "applied", $"Build type set to {type} ({nativeType})."));
+            }
             _il2cppManager.InvalidateNativeMethodMap();
             plan.Apply();
             _patchOutcomes.AddRange(outcomes);
@@ -489,7 +504,8 @@ namespace SCPSL_ModPatch.PatchUtils
                 _gameAssemblyData[gameVersionOffset + gameVersionMethod.majorOffset],
                 _gameAssemblyData[gameVersionOffset + gameVersionMethod.minorOffset],
                 _gameAssemblyData[gameVersionOffset + gameVersionMethod.revisionOffset],
-                _gameAssemblyData[gameVersionOffset + gameVersionMethod.typeOffset]);
+                (byte)GameVersion.DecodeNativeType(_gameAssemblyData[gameVersionOffset + gameVersionMethod.typeOffset],
+                    gameVersionMethod.hasDemoBuildTypes));
             return gameVersion;
         }
 
@@ -504,11 +520,12 @@ namespace SCPSL_ModPatch.PatchUtils
             int gameVersionOffset = GetOffsetFromFuncName(gameVersionMethod.name);
             if (gameVersionOffset < 0)
                 throw new GameVersionNotFoundException();
+            byte nativeType = GameVersion.EncodeNativeType(version.type.Value, gameVersionMethod.hasDemoBuildTypes);
             _il2cppManager.InvalidateNativeMethodMap();
             _gameAssemblyData[gameVersionOffset + gameVersionMethod.majorOffset] = version.major;
             _gameAssemblyData[gameVersionOffset + gameVersionMethod.minorOffset] = version.minor;
             _gameAssemblyData[gameVersionOffset + gameVersionMethod.revisionOffset] = version.revision;
-            _gameAssemblyData[gameVersionOffset + gameVersionMethod.typeOffset] = (byte)version.type.Value;
+            _gameAssemblyData[gameVersionOffset + gameVersionMethod.typeOffset] = nativeType;
         }
 
         public void AutoFindGameVersionOffsets()

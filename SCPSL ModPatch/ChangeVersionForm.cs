@@ -5,17 +5,19 @@
         public GameVersion version;
         public bool versionChanged = false;
 
-        public ChangeVersionForm(GameVersion version)
+        public ChangeVersionForm(GameVersion version, bool hasDemoBuildTypes = false)
         {
             InitializeComponent();
-            versionTypeBox.Items.AddRange(Enum.GetNames(typeof(GameVersion.VersionType)));
+            versionTypeBox.Items.AddRange(Enum.GetValues<GameVersion.VersionType>()
+                .Where(type => hasDemoBuildTypes || type is not (GameVersion.VersionType.PrivateBetaDemo or GameVersion.VersionType.PrivateBetaDemoRC))
+                .Cast<object>().ToArray());
             this.version = version;
             versionTextBox.Text = version.ToString();
-            if (!version.type.HasValue || (byte)version.type.Value >= versionTypeBox.Items.Count)
+            if (!version.type.HasValue || !versionTypeBox.Items.Contains(version.type.Value))
             {
                 throw new ArgumentException("Invalid version type. Probably game version was not loaded properly.");
             }
-            versionTypeBox.SelectedIndex = (byte)version.type.Value;
+            versionTypeBox.SelectedItem = version.type.Value;
         }
 
         private void changeButton_Click(object sender, EventArgs e)
@@ -35,7 +37,8 @@
 
         private void versionTypeBox_SelectedIndexChanged(object sender, EventArgs e)
         {
-            version.type = (GameVersion.VersionType)versionTypeBox.SelectedIndex;
+            if (versionTypeBox.SelectedItem is GameVersion.VersionType selected)
+                version.type = selected;
         }
     }
 }

@@ -57,6 +57,37 @@ namespace SCPSL_ModPatch
             return $"{major}.{minor}.{revision}";
         }
 
+        internal static VersionType DecodeNativeType(byte value, bool hasDemoBuildTypes)
+        {
+            if (value > (hasDemoBuildTypes ? 10 : 8))
+                throw new InvalidDataException($"Unknown native game build type {value}.");
+            if (!hasDemoBuildTypes || value < 7)
+                return (VersionType)value;
+            return value switch
+            {
+                7 => VersionType.PrivateBetaDemo,
+                8 => VersionType.PrivateBetaDemoRC,
+                9 => VersionType.Development,
+                _ => VersionType.Nightly
+            };
+        }
+
+        internal static byte EncodeNativeType(VersionType value, bool hasDemoBuildTypes)
+        {
+            if (!Enum.IsDefined(typeof(VersionType), value) ||
+                (!hasDemoBuildTypes && value is VersionType.PrivateBetaDemo or VersionType.PrivateBetaDemoRC))
+                throw new InvalidDataException("This build type is not supported by the selected game's version layout.");
+            if (!hasDemoBuildTypes) return (byte)value;
+            return value switch
+            {
+                VersionType.PrivateBetaDemo => 7,
+                VersionType.PrivateBetaDemoRC => 8,
+                VersionType.Development => 9,
+                VersionType.Nightly => 10,
+                _ => (byte)value
+            };
+        }
+
         public enum VersionType : byte
         {
             Release,
@@ -67,7 +98,10 @@ namespace SCPSL_ModPatch
             PrivateBeta,
             PrivateBetaStreamingForbidden,
             Development,
-            Nightly
+            Nightly,
+            // Semantic values preserve the pre-15.0 API. Native encoding is profile-dependent.
+            PrivateBetaDemo,
+            PrivateBetaDemoRC
         }
     }
 }

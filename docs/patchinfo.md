@@ -74,9 +74,19 @@ When Unity identification is unavailable or matching profiles use different meta
 | --- | --- |
 | `name` | Native ScriptMethod name; default `GameCore.Version$$.cctor`. |
 | `autoFindOffsets` | Default `false`. When `true`, searches the supported native version-field layout rather than using the supplied offsets. |
+| `hasDemoBuildTypes` | Default `false`, preserving the original build-type enum. Set `true` for the inspected 15.0 layout: native bytes 7/8 mean `PrivateBetaDemo`/`PrivateBetaDemoRC`, and 9/10 mean `Development`/`Nightly`. Controls reading, editing and the GUI choices. |
 | `majorOffset`, `minorOffset`, `revisionOffset`, `typeOffset` | Byte offsets relative to the version method for the supported version-byte layout. Default `0`; use values established for the actual build, not template zeros. |
 
 When the default version method is absent, the native reader can use the supported legacy code/metadata release-label analysis. This is not arbitrary string scanning, and detected legacy releases without a type field are read-only in the GUI.
+
+An optional profile-level `buildTypeOverride` sets the native build-type byte during patching, in
+both CLI and GUI. Omitted or `null` preserves the existing type. For example, `"buildTypeOverride": 0`
+selects **Release**, retaining the major/minor/revision bytes. Values use the selected game's native
+enum: 0–8 for the original layout, or 0–10 with `hasDemoBuildTypes: true`. A modern
+`gameVersionMethod` with verified instruction-aligned offsets is required. The override is prepared
+with the other native writes, rejects overlaps, and appears as an additional entry in CLI `patches`.
+Invalid overrides fail before any planned DLL writes are applied. Target selection still uses the
+original DLL identity. The supplied 15.0 profile sets this override to 0.
 
 ## Paths, metadata and launcher settings
 
@@ -85,6 +95,22 @@ When the default version method is absent, the native reader can use the support
 | `cleanLauncherPath` | Local clean Unity launcher, default `""`. Required for a complete IL2CPP patch workflow unless overridden with CLI `--clean-launcher`. Use the game's Unity version. |
 | `cleanLauncherUrl` | Optional GUI download fallback when the local launcher is missing. Default `null`. CLI never downloads from it. |
 | `metadataVersion` | Integer written into the parser's metadata header at byte offset 4. Default `0`, which is a schema default, not a usable value for arbitrary games. |
+
+Metadata version **39** uses a separate, static method mapper for on-disk Windows x64 PE images.
+It reads the counted metadata tables and variable-width indices, validates ownership and method tokens,
+and binds methods to unique native code-generation modules and their registration table. It emits
+definition method names and RVAs, including nested types. With **Generate dummy DLLs for IL2CPP
+inspection (advanced)** enabled, ModPatch also reads the normalized v39 metadata and the player
+binary with LibCpp2IL. It uses Cpp2IL.Core to generate managed inspection DLLs in
+`SCPSL_Data/Managed`, including resolved type forwarders, embedded resources from player
+sidecars, and dynamic P/Invoke declarations recognized in Windows x64 wrappers.
+The v39 exporter stages the complete set before replacing that directory. Earlier schemas continue
+to use Il2CppDumper.
+Changing the version word alone does not convert an older layout to v39. The supplied
+[15.0 private beta demo profile](15.0-2026-11-13.md) is restricted to the inspected DLL hash.
+The stock Unity 6000.4.11f1 fixture checks each definition against linked assemblies, generated C
+and linker symbols. [Reproduce the v39 test](../qualification/MetadataV39/README.md) and
+[review the declaration recovery limits](../qualification/MetadataV39/declaration-recovery.md).
 
 **Path bases differ:** CLI resolves manifest launcher paths relative to the manifest's directory. GUI launcher paths follow its working directory. Explicit CLI paths are relative to the caller's working directory. For one manifest to work in both modes, keep its launcher tree next to it and start the GUI from that directory, or use suitable absolute paths. CLI requires a separate, nonempty clean-launcher input, distinct from the game destinations and manifest. It does not verify that your override matches the game's Unity version.
 
