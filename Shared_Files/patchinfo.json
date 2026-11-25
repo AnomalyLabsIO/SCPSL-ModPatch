@@ -376,7 +376,7 @@
     },
     { // Targets the updated 2026-11-15 private beta demo build; other 15.0 binaries need verification.
       "versionRange": "15.0.0 (private-beta)",
-      "gameAssemblySha256": "6C2D84AE1231768770DD6FE7E3A95D027C8442907F2E2E17F953C57644962157",
+      "version": "15.0.0",
       "buildTypeOverride": 0,
       "cleanLauncherPath": "./clean_launchers/6000.4.11f1/SCPSL.exe",
       "cleanLauncherUrl": "https://raw.githubusercontent.com/AnomalyLabsIO/SCPSL-ModPatch/refs/heads/master/Shared_Files/clean_launchers/6000.4.11f1/SCPSL.exe",
