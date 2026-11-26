@@ -24,8 +24,6 @@ namespace SCPSL_ModPatch.IL2Cpp
         Dictionary<string, IReadOnlyCollection<ulong>>? _methodAddresses;
         NativeMethodMap? _nativeMethodMap;
         string? _nativeMethodMapSha256;
-        // The session can remove or reuse its temporary metadata file after loading.
-        byte[]? _v39Metadata;
         readonly string _dumpDirectory;
         readonly bool _interactive;
         public string OriginalAssemblySha256 { get; }
@@ -45,9 +43,7 @@ namespace SCPSL_ModPatch.IL2Cpp
             get
             {
                 if (_metadata == null)
-                    throw new InvalidOperationException(_v39Metadata != null
-                        ? "Metadata v39 uses LibCpp2IL for managed inspection."
-                        : "Metadata is not loaded or not loaded properly.");
+                    throw new InvalidOperationException("Metadata is not loaded or not loaded properly.");
                 return _metadata;
             }
         }
@@ -104,28 +100,20 @@ namespace SCPSL_ModPatch.IL2Cpp
             _scriptJson = null;
             _methodsDictionary = null;
             _methodAddresses = null;
-            _v39Metadata = null;
             InvalidateNativeMethodMap();
 
             try
             {
                 byte[] parserMetadata = metadataData ?? File.ReadAllBytes(metadataPath);
-                if (parserMetadata.Length >= 8 && BitConverter.ToInt32(parserMetadata, 4) == 39)
+                // Keep the parser's writable stream separate from the metadata saved by the session.
+                Il2CppDumperWorker.Init(gameAssemblyData, metadataData == null ? parserMetadata : (byte[])parserMetadata.Clone(),
+                    il2cppConfig, out _metadata, out _il2Cpp, _interactive);
+                if (_metadata.Version == 39)
                 {
                     Console.WriteLine("Mapping IL2CPP metadata v39 methods...");
-                    ScriptJson script = MetadataV39Reader.Read(parserMetadata, gameAssemblyData);
-                    // PE is used only for RVA/file-offset translation on this path. The old
-                    // Il2CppDumper registration parser does not understand v39 structures.
-                    _il2Cpp = new PE(new MemoryStream(gameAssemblyData));
-                    _scriptJson = script;
-                    _v39Metadata = metadataData == null ? parserMetadata : (byte[])parserMetadata.Clone();
-                    Console.WriteLine($"Mapped {script.ScriptMethod.Count} native methods.");
+                    _scriptJson = V39MethodMap.Create(_metadata, _il2Cpp, gameAssemblyData);
+                    Console.WriteLine($"Mapped {_scriptJson.ScriptMethod.Count} native methods.");
                 }
-                else if (metadataData == null)
-                    Il2CppDumperWorker.Init(gameAssemblyData, metadataPath, il2cppConfig, out _metadata, out _il2Cpp, _interactive);
-                else
-                    // Keep the parser's writable stream separate from the metadata saved by the session.
-                    Il2CppDumperWorker.Init(gameAssemblyData, (byte[])metadataData.Clone(), il2cppConfig, out _metadata, out _il2Cpp, _interactive);
             }
             catch (Exception ex) when (ex is not FileIsProtectedException)
             {
@@ -154,7 +142,7 @@ namespace SCPSL_ModPatch.IL2Cpp
 
         public void DumpIl2cpp()
         {
-            if (_v39Metadata != null)
+            if (_metadata?.Version == 39)
                 return; // The validated method map was built directly during loading.
             if (!Directory.Exists(_dumpDirectory))
                 Directory.CreateDirectory(_dumpDirectory);
@@ -171,7 +159,7 @@ namespace SCPSL_ModPatch.IL2Cpp
 
         public async Task GetScriptJsonAsync()
         {
-            if (_v39Metadata != null)
+            if (_metadata?.Version == 39)
                 return;
             string scriptPath = Path.Combine(_dumpDirectory, "script.json");
             if (!File.Exists(scriptPath))
@@ -262,22 +250,6 @@ namespace SCPSL_ModPatch.IL2Cpp
         public async Task GetMethodsDictionaryAsync()
         {
             await Task.Run(() => GetMethodsDictionary());
-        }
-
-        public void GenerateDummyDlls(string gamePath)
-        {
-            string gameDataFolder = Path.Combine(gamePath, "SCPSL_Data");
-            if (_v39Metadata != null)
-            {
-                MetadataV39Exporter.Export(_gameAssemblyData, _v39Metadata, gamePath, gameDataFolder);
-                return;
-            }
-            Il2CppDumperWorker.GenerateDummyDll(Metadata, IL2CPP, gameDataFolder, "Managed");
-        }
-
-        public async Task GenerateDummyDllsAsync(string gamePath)
-        {
-            await Task.Run(() => GenerateDummyDlls(gamePath));
         }
 
         public void RemoveDumpFolder()

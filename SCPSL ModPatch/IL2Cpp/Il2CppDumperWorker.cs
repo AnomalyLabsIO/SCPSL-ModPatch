@@ -5,12 +5,6 @@ namespace SCPSL_ModPatch.IL2Cpp
 {
     public class Il2CppDumperWorker
     {
-        public static void Init(byte[] il2cppBytes, string metadataPath, Config config, out Metadata metadata, out Il2Cpp il2Cpp, bool interactive = true)
-        {
-            var metadataBytes = File.ReadAllBytes(metadataPath);
-            Init(il2cppBytes, metadataBytes, config, out metadata, out il2Cpp, interactive);
-        }
-
         public static void Init(byte[] il2cppBytes, byte[] metadataBytes, Config config, out Metadata metadata, out Il2Cpp il2Cpp, bool interactive = true)
         {
             Console.WriteLine("Initializing metadata...");
@@ -19,6 +13,8 @@ namespace SCPSL_ModPatch.IL2Cpp
 
             Console.WriteLine("Initializing il2cpp file...");
             var il2cppMagic = BitConverter.ToUInt32(il2cppBytes, 0);
+            if (metadata.Version == 39 && il2cppMagic != 0x905A4D)
+                throw new NotSupportedException("IL2CPP v39 method mapping requires a Windows PE game assembly.");
             var il2CppMemory = new MemoryStream(il2cppBytes);
             switch (il2cppMagic)
             {
@@ -74,7 +70,7 @@ namespace SCPSL_ModPatch.IL2Cpp
                     break;
             }
             var version = config.ForceIl2CppVersion ? config.ForceVersion : metadata.Version;
-            il2Cpp.SetProperties(version, metadata.metadataUsagesCount);
+            il2Cpp.SetProperties(version, metadata.metadataUsagesCount, metadata);
             Console.WriteLine($"Il2Cpp Version: {il2Cpp.Version}");
             if (config.ForceDump || il2Cpp.CheckDump())
             {
@@ -106,7 +102,7 @@ namespace SCPSL_ModPatch.IL2Cpp
             var flag = il2Cpp.PlusSearch(metadata.methodDefs.Count(x => x.methodIndex >= 0), metadata.typeDefs.Length, metadata.imageDefs.Length);
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                if (!flag && il2Cpp is PE)
+                if (!flag && il2Cpp is PE && metadata.Version != 39)
                 {
                     throw new FileIsProtectedException();
                 }
@@ -121,6 +117,8 @@ namespace SCPSL_ModPatch.IL2Cpp
             }
             if (!flag)
             {
+                if (metadata.Version == 39)
+                    throw new InvalidDataException("IL2CPP v39 registration discovery failed for the supplied assembly and metadata.");
                 if (!interactive)
                     throw new InvalidDataException("Automatic IL2CPP registration discovery failed. Manual registration addresses require interactive mode.");
                 Console.WriteLine("ERROR: Can't use auto mode to process file, try manual mode.");
@@ -137,7 +135,6 @@ namespace SCPSL_ModPatch.IL2Cpp
                 metadata.ImageBase = il2CppType.data.typeHandle - metadata.header.typeDefinitionsOffset;
             }
         }
-
         public static void Dump(Metadata metadata, Il2Cpp il2Cpp, string outputDir)
         {
             Console.WriteLine("Dumping...");
@@ -148,28 +145,5 @@ namespace SCPSL_ModPatch.IL2Cpp
             Console.WriteLine("Done!");
         }
 
-        public static void GenerateDummyDll(Metadata metadata, Il2Cpp il2Cpp, string outputDir, string dirName = "Managed")
-        {
-            var executor = new Il2CppExecutor(metadata, il2Cpp);
-            Console.WriteLine("Generate dummy dll...");
-            DummyExport(executor, outputDir, true, dirName);
-            Console.WriteLine("Done!");
-        }
-
-        private static void DummyExport(Il2CppExecutor il2CppExecutor, string outputDir, bool addToken, string dirName = "Managed")
-        {
-            string dummyDllDirectory = Path.Combine(outputDir, dirName);
-            if (Directory.Exists(dummyDllDirectory))
-                Directory.Delete(dummyDllDirectory, true);
-            Directory.CreateDirectory(dummyDllDirectory);
-            var dummy = new DummyAssemblyGenerator(il2CppExecutor, addToken);
-            foreach (var assembly in dummy.Assemblies)
-            {
-                using var stream = new MemoryStream();
-                assembly.Write(stream);
-                string dllFilePath = Path.Combine(dummyDllDirectory, assembly.MainModule.Name);
-                File.WriteAllBytes(dllFilePath, stream.ToArray());
-            }
-        }
     }
 }

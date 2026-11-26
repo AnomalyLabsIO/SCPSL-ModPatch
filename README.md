@@ -79,7 +79,6 @@ Join the community on [Discord](https://discord.gg/HVpmehSGBY).
 
 ## Used libraries/programs:
 
-1. [Il2CppDumper](https://github.com/Perfare/Il2CppDumper) for IL2CPP information.
+1. [Il2CppDumper v108.0](https://github.com/c01ns/Il2CppDumper/releases/tag/v108.0) for IL2CPP metadata and native method lookup.
 2. [unlicense](https://github.com/ergrelet/unlicense) for protected-DLL unpacking.
 3. [Fasm.NET](https://github.com/JamesMenetrey/Fasm.NET) for native assembly support.
-4. LibCpp2IL and Cpp2IL.Core for the optional v39 managed inspection DLL export. [Cpp2IL](https://github.com/SamboyCoding/Cpp2IL) · [Fixture results](qualification/MetadataV39/README.md)

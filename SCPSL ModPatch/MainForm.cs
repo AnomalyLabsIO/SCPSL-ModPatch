@@ -180,8 +180,7 @@ namespace SCPSL_ModPatch
             try
             {
                 PatchSession session = await PatchSession.LoadAsync(GamePath, _patchInfo,
-                    versionComboBox.SelectedItem as VersionRangeInfo, interactive: true,
-                    createDummyDlls: _config.CreateManagedDummyDllFolder);
+                    versionComboBox.SelectedItem as VersionRangeInfo);
                 _gameAssemblyData = session.AssemblyData;
                 _patchSession = session;
                 _il2CppManager = session.Manager;

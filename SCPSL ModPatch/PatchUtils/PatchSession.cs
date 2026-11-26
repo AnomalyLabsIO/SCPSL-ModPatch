@@ -37,7 +37,7 @@ namespace SCPSL_ModPatch.PatchUtils
         /// Loads the game files and selects their complete patch configuration.
         /// </summary>
         public static async Task<PatchSession> LoadAsync(string gamePath, PatchInfo info, VersionRangeInfo? bootstrap,
-            bool interactive = true, bool createDummyDlls = false)
+            bool interactive = true)
         {
             gamePath = Path.GetFullPath(gamePath);
             PatchTargetResolver.Validate(info);
@@ -69,7 +69,7 @@ namespace SCPSL_ModPatch.PatchUtils
             try
             {
                 await LoadManagerAsync(manager, normalizedMetadata, bootstrap.metadataVersion,
-                    parserMetadataPath, gamePath, createDummyDlls).ConfigureAwait(false);
+                    parserMetadataPath).ConfigureAwait(false);
                 GameVersion? detectedVersion;
                 VersionRangeInfo target;
                 if (automatic)
@@ -89,7 +89,7 @@ namespace SCPSL_ModPatch.PatchUtils
                     if (target.metadataVersion != bootstrap.metadataVersion)
                     {
                         await LoadManagerAsync(manager, normalizedMetadata, target.metadataVersion,
-                            parserMetadataPath, gamePath, createDummyDlls).ConfigureAwait(false);
+                            parserMetadataPath).ConfigureAwait(false);
                     }
                     GameVersion? confirmedVersion = ReadGameVersion(assemblyPath, assemblyData, manager, target, interactive, verifyNativeReader: automatic);
                     if (detectedVersion.HasValue && confirmedVersion.HasValue && !detectedVersion.Value.Equals(confirmedVersion.Value))
@@ -136,14 +136,12 @@ namespace SCPSL_ModPatch.PatchUtils
         internal void SaveGameAssembly(Patcher patcher) => patcher.SaveGameAssembly(_patchInfoSha256);
 
         private static async Task LoadManagerAsync(Il2cppManager manager, byte[] normalizedMetadata,
-            int metadataVersion, string parserMetadataPath, string gamePath, bool createDummyDlls)
+            int metadataVersion, string parserMetadataPath)
         {
             BitConverter.GetBytes(metadataVersion).CopyTo(normalizedMetadata, 4);
             await File.WriteAllBytesAsync(parserMetadataPath, normalizedMetadata).ConfigureAwait(false);
             await manager.LoadIl2cppAsync(parserMetadataPath, metadataData: normalizedMetadata).ConfigureAwait(false);
             await manager.DumpIl2cppAsync().ConfigureAwait(false);
-            if (createDummyDlls)
-                await manager.GenerateDummyDllsAsync(gamePath).ConfigureAwait(false);
             await manager.GetScriptJsonAsync().ConfigureAwait(false);
             await manager.GetMethodsDictionaryAsync().ConfigureAwait(false);
             manager.RemoveDumpFolder();

@@ -44,7 +44,6 @@
             folderBrowserDialog = new FolderBrowserDialog();
             openJsonFileDialog = new OpenFileDialog();
             openExeFileDialog = new OpenFileDialog();
-            createManagedFolderCheckBox = new CheckBox();
             GamePathGroupBox.SuspendLayout();
             UnlicenseGroupBox.SuspendLayout();
             CustomPatchInfoGroupBox.SuspendLayout();
@@ -53,7 +52,7 @@
             // applyButton
             // 
             applyButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            applyButton.Location = new Point(12, 252);
+            applyButton.Location = new Point(12, 227);
             applyButton.Margin = new Padding(3, 2, 3, 2);
             applyButton.Name = "applyButton";
             applyButton.Size = new Size(450, 40);
@@ -100,7 +99,7 @@
             // resetButton
             // 
             resetButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            resetButton.Location = new Point(12, 296);
+            resetButton.Location = new Point(12, 271);
             resetButton.Margin = new Padding(3, 2, 3, 2);
             resetButton.Name = "resetButton";
             resetButton.Size = new Size(450, 40);
@@ -159,7 +158,7 @@
             CustomPatchInfoGroupBox.Controls.Add(browseCustomPatchInfoPathButton);
             CustomPatchInfoGroupBox.Controls.Add(customPatchInfoCheckBox);
             CustomPatchInfoGroupBox.Controls.Add(customPatchInfoPathTextBox);
-            CustomPatchInfoGroupBox.Location = new Point(12, 162);
+            CustomPatchInfoGroupBox.Location = new Point(12, 137);
             CustomPatchInfoGroupBox.Name = "CustomPatchInfoGroupBox";
             CustomPatchInfoGroupBox.Size = new Size(450, 75);
             CustomPatchInfoGroupBox.TabIndex = 4;
@@ -203,22 +202,11 @@
             // 
             openExeFileDialog.Filter = "EXE files|*.exe|All files|*.*";
             // 
-            // createManagedFolderCheckBox
-            // 
-            createManagedFolderCheckBox.AutoSize = true;
-            createManagedFolderCheckBox.Location = new Point(12, 137);
-            createManagedFolderCheckBox.Name = "createManagedFolderCheckBox";
-            createManagedFolderCheckBox.Size = new Size(367, 19);
-            createManagedFolderCheckBox.TabIndex = 3;
-            createManagedFolderCheckBox.Text = "Generate dummy DLLs for IL2CPP inspection (advanced)";
-            createManagedFolderCheckBox.UseVisualStyleBackColor = true;
-            // 
             // SettingsForm
             // 
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(474, 347);
-            Controls.Add(createManagedFolderCheckBox);
+            ClientSize = new Size(474, 322);
             Controls.Add(CustomPatchInfoGroupBox);
             Controls.Add(autoUpdatePatchInfoCheckBox);
             Controls.Add(UnlicenseGroupBox);
@@ -226,7 +214,7 @@
             Controls.Add(applyButton);
             Controls.Add(GamePathGroupBox);
             Margin = new Padding(3, 2, 3, 2);
-            MinimumSize = new Size(490, 386);
+            MinimumSize = new Size(490, 361);
             Name = "SettingsForm";
             ShowIcon = false;
             StartPosition = FormStartPosition.CenterParent;
@@ -260,6 +248,5 @@
         private Button browseUnlicensePathButton;
         private OpenFileDialog openJsonFileDialog;
         private OpenFileDialog openExeFileDialog;
-        private CheckBox createManagedFolderCheckBox;
     }
 }

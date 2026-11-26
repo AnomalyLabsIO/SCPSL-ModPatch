@@ -30,7 +30,6 @@
 
             autoUpdatePatchInfoCheckBox.Checked = config.AutoUpdatePatchInfo;
 
-            createManagedFolderCheckBox.Checked = config.CreateManagedDummyDllFolder;
 
             customPatchInfoCheckBox.Checked = config.CustomPatchInfoEnable;
 
@@ -53,7 +52,6 @@
 
             _config.AutoUpdatePatchInfo = autoUpdatePatchInfoCheckBox.Checked;
 
-            _config.CreateManagedDummyDllFolder = createManagedFolderCheckBox.Checked;
 
             if (_config.CustomPatchInfoEnable != customPatchInfoCheckBox.Checked)
                 _requireRestart = true;
