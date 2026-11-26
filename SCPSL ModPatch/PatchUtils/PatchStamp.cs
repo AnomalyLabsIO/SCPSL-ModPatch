@@ -17,8 +17,18 @@ internal static class PatchStamp
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Source,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? FileOffset,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? BeforeHex,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AfterHex,
-        bool Verified);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AfterHex)
+    {
+        // Older schema-1 writers emitted this marker. Validate it only when reading an old record.
+        [JsonPropertyName("verified")]
+        public bool LegacyVerified
+        {
+            init
+            {
+                if (!value) throw new InvalidDataException("Invalid legacy verified field in ModPatch resource.");
+            }
+        }
+    }
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
@@ -43,7 +53,7 @@ internal static class PatchStamp
         {
             if (write.Source != "gameVersionEdit" || write.PatchMethodIndex != null)
                 throw new InvalidDataException("GameAssembly.dll has already been patched. Restore the clean DLL before patching again.");
-            if (!write.Verified || write.FileOffset is not int offset || offset < 0 || offset >= original.Length ||
+            if (write.FileOffset is not int offset || offset < 0 || offset >= original.Length ||
                 write.BeforeHex?.Length != 2 || !write.BeforeHex.All(Uri.IsHexDigit) ||
                 write.AfterHex?.Length != 2 || !write.AfterHex.All(Uri.IsHexDigit))
                 throw new InvalidDataException("Invalid version edit in the existing ModPatch resource.");
@@ -117,13 +127,14 @@ internal static class PatchStamp
             }
         }
         if (applied.PatchMethodIndex.HasValue)
-            group.Writes.Add(new Write(applied.PatchMethodIndex, null, null, null, null, true));
+            group.Writes.Add(new Write(applied.PatchMethodIndex, null, applied.Offset,
+                Convert.ToHexString(applied.Before).ToLowerInvariant(), Convert.ToHexString(applied.After).ToLowerInvariant()));
         else
         {
             before ??= Convert.ToHexString(applied.Before).ToLowerInvariant();
             string after = Convert.ToHexString(applied.After).ToLowerInvariant();
             if (applied.Source != "gameVersionEdit" || before != after)
-                group.Writes.Add(new Write(null, applied.Source, applied.Offset, before, after, true));
+                group.Writes.Add(new Write(null, applied.Source, applied.Offset, before, after));
         }
     }
 

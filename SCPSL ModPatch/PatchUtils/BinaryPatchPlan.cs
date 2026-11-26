@@ -41,7 +41,7 @@ namespace SCPSL_ModPatch.PatchUtils
             foreach (Write write in _writes)
             {
                 Span<byte> target = _image.AsSpan(write.Offset, write.Size);
-                byte[] before = write.PatchMethodIndex.HasValue ? Array.Empty<byte>() : target.ToArray();
+                byte[] before = target.ToArray();
                 target.Fill(NOP);
                 write.Data.CopyTo(target);
                 applied.Add(new AppliedWrite(write.Name, write.Offset, before, target.ToArray(), write.PatchMethodIndex, write.Source));
@@ -52,6 +52,6 @@ namespace SCPSL_ModPatch.PatchUtils
         private sealed record Write(string Name, int Offset, int Size, byte[] Data, int? PatchMethodIndex, string? Source);
     }
 
-    // Byte ranges are used in memory to verify the final file. Only version edits publish their bytes.
+    // Capture the complete overwritten range, including NOP padding, for the PE patch record.
     internal sealed record AppliedWrite(string Method, int Offset, byte[] Before, byte[] After, int? PatchMethodIndex, string? Source);
 }
