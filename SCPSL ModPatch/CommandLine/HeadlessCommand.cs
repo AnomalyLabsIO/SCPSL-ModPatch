@@ -160,7 +160,7 @@ namespace SCPSL_ModPatch.CommandLine
                     throw new FileNotFoundException($"Required input does not exist: {required}", required);
             }
 
-            PatchInfo info = DeserializeManifest<PatchInfo>(await File.ReadAllTextAsync(options.PatchInfoPath));
+            PatchInfo info = PatchInfo.Parse(await File.ReadAllBytesAsync(options.PatchInfoPath), _manifestJsonSettings);
             PatchTargetResolver.Validate(info);
             VersionRangeInfo? bootstrap = null;
             if (options.Profile != null)
@@ -264,7 +264,7 @@ namespace SCPSL_ModPatch.CommandLine
             }
             if (!string.Equals(session.OriginalMetadataSha256, originalHashes[metadataPath], StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Metadata changed while loading IL2CPP.");
-            patcher.SaveGameAssembly();
+            session.SaveGameAssembly(patcher);
             result.Patches.Clear();
             result.Patches.AddRange(patcher.PatchOutcomes);
             if (options.MetadataMode == "write" && result.MetadataNormalizedForParser)

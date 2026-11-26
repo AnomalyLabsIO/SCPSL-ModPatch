@@ -1,4 +1,3 @@
-using Newtonsoft.Json;
 using SCPSL_ModPatch.IL2Cpp;
 using SCPSL_ModPatch.PatchUtils;
 
@@ -81,8 +80,7 @@ namespace SCPSL_ModPatch
             }
             try
             {
-                PatchInfo patchInfo = JsonConvert.DeserializeObject<PatchInfo>(File.ReadAllText(patchInfoPath))
-                    ?? throw new InvalidDataException("The patch definitions file is empty.");
+                PatchInfo patchInfo = PatchInfo.Parse(File.ReadAllBytes(patchInfoPath));
                 PatchTargetResolver.Validate(patchInfo);
                 return patchInfo;
             }

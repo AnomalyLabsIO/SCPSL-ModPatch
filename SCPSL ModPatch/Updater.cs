@@ -1,5 +1,4 @@
 ﻿using SCPSL_ModPatch.PatchUtils;
-using Newtonsoft.Json;
 
 namespace SCPSL_ModPatch
 {
@@ -15,9 +14,9 @@ namespace SCPSL_ModPatch
 
         internal static async Task<PatchInfo> UpdatePatchInfoAsync(string patchInfoPath, HttpClient httpClient)
         {
-            string json = await httpClient.GetStringAsync(PATCHINFO_LINK).ConfigureAwait(false);
-            PatchInfo? patchInfo = JsonConvert.DeserializeObject<PatchInfo>(json);
-            if (patchInfo == null || patchInfo.versionRanges == null || patchInfo.versionRanges.Length == 0)
+            byte[] bytes = await httpClient.GetByteArrayAsync(PATCHINFO_LINK).ConfigureAwait(false);
+            PatchInfo patchInfo = PatchInfo.Parse(bytes);
+            if (patchInfo.versionRanges == null || patchInfo.versionRanges.Length == 0)
                 throw new InvalidDataException("Downloaded patch info must contain at least one version range.");
             PatchTargetResolver.Validate(patchInfo);
 
@@ -25,7 +24,7 @@ namespace SCPSL_ModPatch
             string temporaryPath = Path.Combine(Path.GetDirectoryName(fullPath)!, $".patchinfo-{Guid.NewGuid():N}.tmp");
             try
             {
-                await File.WriteAllTextAsync(temporaryPath, json).ConfigureAwait(false);
+                await File.WriteAllBytesAsync(temporaryPath, bytes).ConfigureAwait(false);
                 File.Move(temporaryPath, fullPath, overwrite: true);
             }
             finally

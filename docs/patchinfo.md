@@ -179,3 +179,19 @@ Do not interpret a missing-method warning as successful application of that meth
 During CLI preparation, applied edits are reported as `prepared` until the assembly save succeeds; skipped outcomes retain their reason. Reports can show changes after a failed save, so do not use a single patch status as a transaction result. The CLI's process exit code and overall result indicate whether the operation succeeded.
 
 Before using a custom profile, retain the original DLL hash, game/version evidence, parser settings, unique pattern matches and saved-copy comparison. Verify untouched data as well as intended edits.
+
+### Reading the installed DLL
+
+ModPatch writes a UTF-8 JSON snapshot to the native PE resource in `GameAssembly.dll` with type `RT_RCDATA` (10), name `SCPSL_MODPATCH`, and language ID 0. A .NET 6 or later application can link [ModPatchResourceReader.cs](../SCPSL%20ModPatch/PatchUtils/ModPatchResourceReader.cs) as source. It needs only the runtime libraries and reads the file directly.
+
+```csharp
+using var snapshot = SCPSL.ModPatch.Format.ModPatchResourceReader.Read(gameAssemblyPath);
+if (snapshot is null) return; // This DLL has no ModPatch resource.
+var record = snapshot.RootElement;
+if (record.GetProperty("schemaVersion").GetInt32() != 1) return;
+string? profile = record.GetProperty("profile").GetString();
+```
+
+Schema 1 contains the full input DLL and patch-info hashes (`baseDllSha256`, `patchInfoSha256`), `modPatchVersion`, the selected `profile`, final `gameVersion` and `gameBuildType`, `unityVersion`, and the integer IL2CPP parser `metadataVersion`. Unavailable version fields are JSON null. The baseline is the DLL ModPatch loaded, or the verified original backup when its unpacker retained a hash-linked backup. The metadata version applies to parsing even in metadata-preserve mode.
+
+Each `patches` entry groups the applied `writes` under one `method`. Configured writes contain their zero-based `patchMethodIndex` and `verified: true`. Version writes contain `source` (`gameVersionEdit` or `buildTypeOverride`), `fileOffset`, `beforeHex`, `afterHex`, and `verified: true`. Offsets are absolute on-disk byte positions. Hex strings contain two lowercase digits per byte. The writer checks every applied range after resource insertion and before replacing the DLL. This snapshot describes the DLL itself. The CLI result also covers the launcher, metadata and optional Unity settings writes.

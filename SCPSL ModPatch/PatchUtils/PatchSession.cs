@@ -18,6 +18,7 @@ namespace SCPSL_ModPatch.PatchUtils
         public string OriginalMetadataSha256 { get; }
         public byte[] NormalizedMetadata { get; }
         private string _savedMetadataSha256;
+        private string? _patchInfoSha256;
 
         private PatchSession(byte[] assemblyData, Il2cppManager manager, VersionRangeInfo target,
             GameVersion? detectedVersion, string metadataPath, string originalMetadataSha256, byte[] normalizedMetadata)
@@ -99,7 +100,7 @@ namespace SCPSL_ModPatch.PatchUtils
                     throw new InvalidDataException("The patch target changed after reloading its configuration.");
 
                 return new PatchSession(assemblyData, manager, target, detectedVersion, metadataPath,
-                    originalMetadataSha256, normalizedMetadata);
+                    originalMetadataSha256, normalizedMetadata) { _patchInfoSha256 = info.SourceSha256 };
             }
             finally
             {
@@ -122,7 +123,7 @@ namespace SCPSL_ModPatch.PatchUtils
             if (Convert.ToHexString(hash.ComputeHash(metadata)) != _savedMetadataSha256)
                 throw new IOException("Metadata changed on disk after loading. Press Load game again before saving.");
 
-            patcher.SaveGameAssembly();
+            SaveGameAssembly(patcher);
             if (writeMetadata)
             {
                 metadata.Position = 4;
@@ -131,6 +132,8 @@ namespace SCPSL_ModPatch.PatchUtils
                 _savedMetadataSha256 = normalizedSha256;
             }
         }
+
+        internal void SaveGameAssembly(Patcher patcher) => patcher.SaveGameAssembly(_patchInfoSha256);
 
         private static async Task LoadManagerAsync(Il2cppManager manager, byte[] normalizedMetadata,
             int metadataVersion, string parserMetadataPath, string gamePath, bool createDummyDlls)

@@ -5,6 +5,17 @@ namespace SCPSL_ModPatch.PatchUtils
     public class PatchInfo
     {
         public VersionRangeInfo[] versionRanges = Array.Empty<VersionRangeInfo>();
+
+        internal string? SourceSha256 { get; private set; }
+
+        internal static PatchInfo Parse(byte[] bytes, JsonSerializerSettings? settings = null)
+        {
+            using var reader = new StreamReader(new MemoryStream(bytes));
+            var info = JsonConvert.DeserializeObject<PatchInfo>(reader.ReadToEnd(), settings)
+                ?? throw new InvalidDataException("Patch info is null.");
+            info.SourceSha256 = PatchTargetResolver.ComputeSha256(bytes).ToLowerInvariant();
+            return info;
+        }
     }
 
     public class VersionRangeInfo

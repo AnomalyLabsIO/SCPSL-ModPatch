@@ -51,7 +51,6 @@ namespace SCPSL_ModPatch
             // unpacked_<module> output relative to its working directory, not its executable.
             string workDirectory = Path.Combine(Path.GetDirectoryName(_gameAssemblyPath)!, $".modpatch-unpack-{Guid.NewGuid():N}");
             string outputPath = Path.Combine(workDirectory, "unpacked_GameAssembly.dll");
-            string backupPath = _gameAssemblyPath + $".before-unpack-{Guid.NewGuid():N}.bak";
             Directory.CreateDirectory(workDirectory);
             try
             {
@@ -68,13 +67,15 @@ namespace SCPSL_ModPatch
                 if (!File.Exists(outputPath))
                     throw new InvalidDataException("Unlicense did not produce a fresh unpacked_GameAssembly.dll. The original DLL was not replaced.");
                 ValidateUnpackedAssembly(outputPath);
-                if (HashFile(outputPath) == originalSha256)
+                string unpackedSha256 = HashFile(outputPath);
+                if (unpackedSha256 == originalSha256)
                     throw new InvalidDataException("Unlicense output is unchanged from the protected DLL. The original DLL was not replaced.");
                 if (HashFile(_gameAssemblyPath) != originalSha256)
                     throw new IOException("GameAssembly.dll changed while Unlicense was running. It was not replaced.");
 
                 // Never delete the original first. Replacement also retains it outside the
                 // scratch directory, so cleanup cannot remove the recovery copy.
+                string backupPath = _gameAssemblyPath + $".before-unpack-{unpackedSha256}-{originalSha256}-{Guid.NewGuid():N}.bak";
                 File.Replace(outputPath, _gameAssemblyPath, backupPath);
                 return backupPath;
             }
@@ -99,6 +100,21 @@ namespace SCPSL_ModPatch
             using FileStream file = File.OpenRead(path);
             using SHA256 hash = SHA256.Create();
             return Convert.ToHexString(hash.ComputeHash(file));
+        }
+
+        internal static string GetBaseHash(string dllPath, string inputHash)
+        {
+            string pattern = Path.GetFileName(dllPath) + $".before-unpack-{inputHash}-*.bak";
+            var originals = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string backup in Directory.EnumerateFiles(Path.GetDirectoryName(Path.GetFullPath(dllPath))!, pattern))
+            {
+                string hash = HashFile(backup);
+                if (!Path.GetFileName(backup).Contains($"-{inputHash}-{hash}-", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("The linked pre-unpack backup no longer matches its original hash.");
+                originals.Add(hash);
+            }
+            if (originals.Count > 1) throw new InvalidDataException("Multiple original DLL backups match this unpacked image.");
+            return originals.SingleOrDefault() ?? inputHash;
         }
 
         private static void ValidateUnpackedAssembly(string path)

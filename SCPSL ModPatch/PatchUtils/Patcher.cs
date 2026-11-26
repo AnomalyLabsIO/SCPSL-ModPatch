@@ -15,6 +15,7 @@ namespace SCPSL_ModPatch.PatchUtils
         VersionRangeInfo _versionRangeInfo;
         readonly bool _interactive;
         readonly List<PatchOutcome> _patchOutcomes = new List<PatchOutcome>();
+        readonly List<AppliedWrite> _writes = new();
 
         public IReadOnlyList<PatchOutcome> PatchOutcomes { get => _patchOutcomes; }
 
@@ -180,7 +181,7 @@ namespace SCPSL_ModPatch.PatchUtils
         /// <param name="functionOffset">Offset of the function.</param>
         /// <param name="patchMethod">Method patch information.</param>
         /// <param name="methodMap">Native method map, loaded when a pattern is used.</param>
-        private void PlanFunctionPatch(BinaryPatchPlan plan, int functionOffset, PatchMethodInfo patchMethod, ref NativeMethodMap? methodMap)
+        private void PlanFunctionPatch(BinaryPatchPlan plan, int functionOffset, PatchMethodInfo patchMethod, int index, ref NativeMethodMap? methodMap)
         {
             string rawUserPatchData = patchMethod.patchData;
             string hexPatchData = PreparePatchData(rawUserPatchData);
@@ -237,7 +238,7 @@ namespace SCPSL_ModPatch.PatchUtils
             {
                 throw new InvalidDataException("The patch extends outside the matched native method.");
             }
-            plan.Add(patchMethod.name, patchOffset, patchSize, patchData);
+            plan.Add(patchMethod.name, patchOffset, patchSize, patchData, patchMethodIndex: index);
         }
 
         public void PatchGameAssembly()
@@ -279,7 +280,7 @@ namespace SCPSL_ModPatch.PatchUtils
 
                 try
                 {
-                    PlanFunctionPatch(plan, functionOffset, patchMethod, ref methodMap);
+                    PlanFunctionPatch(plan, functionOffset, patchMethod, i, ref methodMap);
                     outcomes.Add(new PatchOutcome(patchMethod.name, "applied", "The patch was applied."));
                 }
                 catch (Exception ex)
@@ -299,19 +300,28 @@ namespace SCPSL_ModPatch.PatchUtils
                 VerifyGameVersionReader();
                 int offset = checked(GetOffsetFromFuncName(reader.name) + reader.typeOffset);
                 string name = reader.name + " (build type override)";
-                plan.Add(name, offset, 1, new[] { nativeType });
+                plan.Add(reader.name, offset, 1, new[] { nativeType }, source: "buildTypeOverride");
                 outcomes.Add(new PatchOutcome(name, "applied", $"Build type set to {type} ({nativeType})."));
             }
             _il2cppManager.InvalidateNativeMethodMap();
-            plan.Apply();
+            _writes.AddRange(plan.Apply());
             _patchOutcomes.AddRange(outcomes);
         }
 
         /// <summary>
         /// Saves GameAssembly if the file has not changed since loading or the last save.
         /// </summary>
-        public void SaveGameAssembly()
+        public void SaveGameAssembly(string? patchInfoSha256 = null)
         {
+            if (patchInfoSha256 != null)
+            {
+                GameVersion? version = _versionRangeInfo.methods.gameVersionMethod == null ? null : GetGameVersion();
+                _il2cppManager.SavedAssemblySha256 = PatchStamp.Save(_gameAssemblyPath, _gameAssemblyData,
+                    _il2cppManager.SavedAssemblySha256, _il2cppManager.OriginalAssemblySha256,
+                    patchInfoSha256, _versionRangeInfo, version, _writes);
+                _writes.Clear();
+                return;
+            }
             using (FileStream file = new FileStream(_gameAssemblyPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
                 using SHA256 hash = SHA256.Create();
@@ -522,10 +532,19 @@ namespace SCPSL_ModPatch.PatchUtils
                 throw new GameVersionNotFoundException();
             byte nativeType = GameVersion.EncodeNativeType(version.type.Value, gameVersionMethod.hasDemoBuildTypes);
             _il2cppManager.InvalidateNativeMethodMap();
-            _gameAssemblyData[gameVersionOffset + gameVersionMethod.majorOffset] = version.major;
-            _gameAssemblyData[gameVersionOffset + gameVersionMethod.minorOffset] = version.minor;
-            _gameAssemblyData[gameVersionOffset + gameVersionMethod.revisionOffset] = version.revision;
-            _gameAssemblyData[gameVersionOffset + gameVersionMethod.typeOffset] = nativeType;
+            SetField(gameVersionMethod.majorOffset, version.major);
+            SetField(gameVersionMethod.minorOffset, version.minor);
+            SetField(gameVersionMethod.revisionOffset, version.revision);
+            SetField(gameVersionMethod.typeOffset, nativeType);
+
+            void SetField(int relativeOffset, byte value)
+            {
+                int offset = checked(gameVersionOffset + relativeOffset);
+                byte before = _gameAssemblyData[offset];
+                if (before == value) return;
+                _gameAssemblyData[offset] = value;
+                _writes.Add(new AppliedWrite(gameVersionMethod.name, offset, new[] { before }, new[] { value }, null, "gameVersionEdit"));
+            }
         }
 
         public void AutoFindGameVersionOffsets()
