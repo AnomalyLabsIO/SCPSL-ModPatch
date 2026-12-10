@@ -7,6 +7,7 @@ namespace SCPSL_ModPatch.CommandLine
         public string GameDirectory { get; private init; } = string.Empty;
         public string PatchInfoPath { get; private init; } = string.Empty;
         public string? Profile { get; private init; }
+        public bool PatchOnly { get; private init; }
         public string? CleanLauncherPath { get; private init; }
         public string? ResultPath { get; private init; }
         public string MetadataMode { get; private init; } = "write";
@@ -23,16 +24,21 @@ namespace SCPSL_ModPatch.CommandLine
             Dictionary<string, string> values = new Dictionary<string, string>(StringComparer.Ordinal);
             HashSet<string> knownOptions = new HashSet<string>(StringComparer.Ordinal)
             {
-                "--game-dir", "--patch-info", "--profile", "--clean-launcher", "--result", "--metadata-mode", "--bundle-version-mode"
+                "--game-dir", "--patch-info", "--profile", "--patch-only", "--clean-launcher", "--result", "--metadata-mode", "--bundle-version-mode"
             };
             for (int i = 1; i < args.Length; i++)
             {
                 string option = args[i];
                 if (!knownOptions.Contains(option) || (help && option != "--result"))
                     throw new CliUsageException($"Unknown option '{option}'.");
-                if (++i >= args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal))
-                    throw new CliUsageException($"Option {option} requires a value.");
-                if (!values.TryAdd(option, args[i]))
+                string value = string.Empty;
+                if (option != "--patch-only")
+                {
+                    if (++i >= args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal))
+                        throw new CliUsageException($"Option {option} requires a value.");
+                    value = args[i];
+                }
+                if (!values.TryAdd(option, value))
                     throw new CliUsageException($"Option {option} was supplied more than once.");
             }
 
@@ -59,6 +65,7 @@ namespace SCPSL_ModPatch.CommandLine
                 GameDirectory = values.TryGetValue("--game-dir", out string? game) ? Path.GetFullPath(game) : string.Empty,
                 PatchInfoPath = Path.GetFullPath(values.GetValueOrDefault("--patch-info") ?? Path.Combine(AppContext.BaseDirectory, PATCHINFO_FILENAME)),
                 Profile = values.GetValueOrDefault("--profile"),
+                PatchOnly = values.ContainsKey("--patch-only"),
                 CleanLauncherPath = values.TryGetValue("--clean-launcher", out string? launcher) ? Path.GetFullPath(launcher) : null,
                 ResultPath = values.TryGetValue("--result", out string? result) ? Path.GetFullPath(result) : null
             };

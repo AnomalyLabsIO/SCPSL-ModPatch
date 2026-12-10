@@ -12,7 +12,7 @@ namespace SCPSL_ModPatch.CommandLine
     {
         internal const string USAGE_MESSAGE = @"Usage:
           ""SCPSL ModPatch.exe"" patch --game-dir PATH --result PATH
-              [--patch-info PATH] [--profile LABEL] [--clean-launcher PATH]
+              [--patch-info PATH] [--profile LABEL] [--clean-launcher PATH] [--patch-only]
               [--metadata-mode write|preserve]
               [--bundle-version-mode preserve|correct]
           ""SCPSL ModPatch.exe"" --help [--result PATH]
@@ -25,6 +25,7 @@ namespace SCPSL_ModPatch.CommandLine
           UnityPlayer.dll identifies an unambiguous parser configuration.
         The detected DLL hash/version still determines the final patch target.
         --clean-launcher overrides the selected profile's local launcher path.
+        --patch-only keeps the game's SCPSL.exe and skips clean launcher installation.
         --metadata-mode preserve keeps runtime metadata byte-identical; only a
           private parser copy is normalized. The default 'write' saves its header.
         --bundle-version-mode correct synchronizes globalgamemanagers' displayed
@@ -183,14 +184,14 @@ namespace SCPSL_ModPatch.CommandLine
                     EnsureDifferentPath(options.ResultPath!, Path.GetFullPath(target.cleanLauncherPath, manifestDirectory));
             }
 
-            if (options.CleanLauncherPath != null && !File.Exists(options.CleanLauncherPath))
+            if (!options.PatchOnly && options.CleanLauncherPath != null && !File.Exists(options.CleanLauncherPath))
                 throw new FileNotFoundException("The local clean launcher does not exist. Downloads are unavailable in CLI mode.", options.CleanLauncherPath);
-            string[] nativeFiles = { assemblyPath, metadataPath, launcherDestination, bundleVersionPath, options.PatchInfoPath, string.Empty };
-            EnsureDistinctNativeFiles(nativeFiles.AsSpan(0, 5));
-            foreach (string path in new string[] { assemblyPath, metadataPath, launcherDestination })
-            {
-                originalHashes[path] = HashFileIfPresent(path);
-            }
+            string[] nativeFiles = { assemblyPath, metadataPath, launcherDestination, bundleVersionPath, options.PatchInfoPath };
+            EnsureDistinctNativeFiles(nativeFiles);
+            originalHashes[assemblyPath] = HashFileIfPresent(assemblyPath);
+            originalHashes[metadataPath] = HashFileIfPresent(metadataPath);
+            if (!options.PatchOnly)
+                originalHashes[launcherDestination] = HashFileIfPresent(launcherDestination);
             if (options.BundleVersionMode == "correct")
             {
                 if (!File.Exists(bundleVersionPath)) throw new FileNotFoundException("Bundle-version correction requires globalgamemanagers.", bundleVersionPath);
@@ -207,19 +208,23 @@ namespace SCPSL_ModPatch.CommandLine
             result.MetadataMode = options.MetadataMode;
             result.MetadataNormalizedForParser = !string.Equals(PatchTargetResolver.ComputeSha256(session.NormalizedMetadata),
                 session.OriginalMetadataSha256, StringComparison.OrdinalIgnoreCase);
-            string launcherPath;
-            if (options.CleanLauncherPath != null)
-                launcherPath = options.CleanLauncherPath;
-            else if (!string.IsNullOrWhiteSpace(session.Target.cleanLauncherPath))
-                launcherPath = Path.GetFullPath(session.Target.cleanLauncherPath, manifestDirectory);
-            else
-                throw new InvalidDataException("The selected profile has no local clean launcher; supply --clean-launcher.");
-            nativeFiles[5] = launcherPath;
-            EnsureDistinctNativeFiles(nativeFiles);
-            EnsureDifferentPath(options.ResultPath!, launcherPath);
-            byte[] launcher = await File.ReadAllBytesAsync(launcherPath);
-            if (launcher.Length == 0)
-                throw new InvalidDataException("The clean launcher is empty.");
+            byte[]? launcher = null;
+            if (!options.PatchOnly)
+            {
+                string launcherPath;
+                if (options.CleanLauncherPath != null)
+                    launcherPath = options.CleanLauncherPath;
+                else if (!string.IsNullOrWhiteSpace(session.Target.cleanLauncherPath))
+                    launcherPath = Path.GetFullPath(session.Target.cleanLauncherPath, manifestDirectory);
+                else
+                    throw new InvalidDataException("The selected profile has no local clean launcher; supply --clean-launcher.");
+                nativeFiles = nativeFiles.Append(launcherPath).ToArray();
+                EnsureDistinctNativeFiles(nativeFiles);
+                EnsureDifferentPath(options.ResultPath!, launcherPath);
+                launcher = await File.ReadAllBytesAsync(launcherPath);
+                if (launcher.Length == 0)
+                    throw new InvalidDataException("The clean launcher is empty.");
+            }
 
             UnityBundleVersionCorrection? bundleVersion = null;
             if (options.BundleVersionMode == "correct")
@@ -278,7 +283,8 @@ namespace SCPSL_ModPatch.CommandLine
                     metadata.Write(session.NormalizedMetadata, 4, 4);
                 }
             }
-            await File.WriteAllBytesAsync(launcherDestination, launcher);
+            if (launcher != null)
+                await File.WriteAllBytesAsync(launcherDestination, launcher);
             if (bundleVersion != null)
             {
                 bundleVersion.Save();

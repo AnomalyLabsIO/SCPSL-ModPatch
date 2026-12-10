@@ -43,6 +43,7 @@ The command writes a JSON result to the specified path. Its parent folder must a
 | `--patch-info PATH` | Use custom patch definitions. Defaults to `patchinfo.json` beside the program. |
 | `--profile LABEL` | Select a game profile by its exact name. Usually detected automatically. |
 | `--clean-launcher PATH` | Use a matching clean launcher instead of the bundled one. |
+| `--patch-only` | Patch the game files while keeping the existing `SCPSL.exe`. |
 | `--metadata-mode write\|preserve` | Update (`write`, default) or preserve (`preserve`) IL2CPP metadata. |
 | `--bundle-version-mode preserve\|correct` | Preserve (`preserve`, default) or correct (`correct`) the game's displayed version. Available from version 10 onward. |
 
