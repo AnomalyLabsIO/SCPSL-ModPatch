@@ -8,7 +8,7 @@ Note that servers with `online_mode` enabled in the config will not permit modif
 
 | Game version | Release |
 |:-------------|:--------|
-| `15.0.0 private-beta` | Megapatch III |
+| `15.0.0 private-beta/publicbeta` | Megapatch III |
 | `14.x.x` | Heavy Duty |
 | `13.x.x` | Refracted Reality |
 | `12.x.x` | Mimicry |
