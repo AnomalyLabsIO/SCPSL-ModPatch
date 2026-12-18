@@ -1,4 +1,5 @@
 using SCPSL_ModPatch.IL2Cpp;
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -16,12 +17,14 @@ namespace SCPSL_ModPatch.PatchUtils
         public GameVersion? DetectedVersion { get; }
         public string MetadataPath { get; }
         public string OriginalMetadataSha256 { get; }
-        public byte[] NormalizedMetadata { get; }
+        public bool MetadataNormalizedForParser => OriginalMetadataSha256 != _normalizedMetadataSha256;
+        private readonly string _normalizedMetadataSha256;
+        private readonly int _metadataVersion;
         private string _savedMetadataSha256;
         private string? _patchInfoSha256;
 
         private PatchSession(byte[] assemblyData, Il2cppManager manager, VersionRangeInfo target,
-            GameVersion? detectedVersion, string metadataPath, string originalMetadataSha256, byte[] normalizedMetadata)
+            GameVersion? detectedVersion, string metadataPath, string originalMetadataSha256, string normalizedMetadataSha256)
         {
             AssemblyData = assemblyData;
             Manager = manager;
@@ -29,7 +32,8 @@ namespace SCPSL_ModPatch.PatchUtils
             DetectedVersion = detectedVersion;
             MetadataPath = metadataPath;
             OriginalMetadataSha256 = originalMetadataSha256;
-            NormalizedMetadata = normalizedMetadata;
+            _metadataVersion = target.metadataVersion;
+            _normalizedMetadataSha256 = normalizedMetadataSha256;
             _savedMetadataSha256 = originalMetadataSha256;
         }
 
@@ -43,70 +47,66 @@ namespace SCPSL_ModPatch.PatchUtils
             PatchTargetResolver.Validate(info);
             string assemblyPath = Path.Combine(gamePath, "GameAssembly.dll");
             byte[] assemblyData = await Patcher.GetGameAssemblyDataAsync(assemblyPath).ConfigureAwait(false);
-            string scratchDirectory = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "SCPSL-ModPatch", Guid.NewGuid().ToString("N")));
-            string dumpDirectory = Path.Combine(scratchDirectory, "dump");
-            Il2cppManager manager = new Il2cppManager(assemblyData, dumpDirectory, interactive);
+            Il2cppManager manager = new Il2cppManager(assemblyData, interactive);
             string originalSha256 = manager.OriginalAssemblySha256;
             VersionRangeInfo? hashTarget = PatchTargetResolver.ResolveHash(info, originalSha256);
             bool automatic = hashTarget == null && bootstrap == null;
             string? unityVersion = automatic ? ReadUnityVersion(gamePath) : null;
 
             string metadataPath = Path.Combine(gamePath, "SCPSL_Data", "il2cpp_data", "Metadata", "global-metadata.dat");
-            byte[] originalMetadata = await File.ReadAllBytesAsync(metadataPath).ConfigureAwait(false);
-            if (originalMetadata.Length < 8)
+            byte[] metadata = await File.ReadAllBytesAsync(metadataPath).ConfigureAwait(false);
+            if (metadata.Length < 8)
                 throw new InvalidDataException("global-metadata.dat must contain at least 8 bytes for its signature and metadata version.");
-            string originalMetadataSha256 = PatchTargetResolver.ComputeSha256(originalMetadata);
-            VersionRangeInfo[] candidates = automatic ? GetUnityCandidates(info, unityVersion) : Array.Empty<VersionRangeInfo>();
-            bootstrap = hashTarget ?? bootstrap ?? ResolveBootstrap(candidates, BitConverter.ToInt32(originalMetadata, 4));
+            if (BinaryPrimitives.ReadUInt32LittleEndian(metadata) != 0xFAB11BAF)
+                throw new InvalidDataException("Invalid global-metadata.dat signature.");
+            string originalMetadataSha256 = PatchTargetResolver.ComputeSha256(metadata);
+            // An explicit bootstrap can resolve to a different profile with the same schema.
+            VersionRangeInfo[] candidates = hashTarget != null ? new[] { hashTarget } :
+                GetUnityCandidates(info, unityVersion);
+            bootstrap = hashTarget ?? bootstrap ?? ResolveBootstrap(candidates, BitConverter.ToInt32(metadata, 4));
             if (bootstrap == null)
                 throw new InvalidDataException("No initial parser configuration matches the Unity player and metadata; select an initial patch profile.");
             if (hashTarget == null && bootstrap.gameAssemblySha256 != null)
                 throw new InvalidDataException("The selected SHA-256 target does not match GameAssembly.dll.");
-            byte[] normalizedMetadata = (byte[])originalMetadata.Clone();
 
-            string parserMetadataPath = Path.Combine(scratchDirectory, "global-metadata.dat");
-            Directory.CreateDirectory(scratchDirectory);
-            try
+            var compatible = candidates.Where(candidate => candidate.metadataVersion == bootstrap.metadataVersion);
+            if (!candidates.Contains(bootstrap))
+                compatible = compatible.Append(bootstrap);
+            string normalizedHash = await LoadManagerAsync(manager, metadata, bootstrap.metadataVersion,
+                originalMetadataSha256, compatible).ConfigureAwait(false);
+            GameVersion? detectedVersion;
+            VersionRangeInfo target;
+            if (automatic)
             {
-                await LoadManagerAsync(manager, normalizedMetadata, bootstrap.metadataVersion,
-                    parserMetadataPath).ConfigureAwait(false);
-                GameVersion? detectedVersion;
-                VersionRangeInfo target;
-                if (automatic)
+                (target, detectedVersion) = ResolveDetectedTarget(info, originalSha256, compatible,
+                    candidate => ReadGameVersion(assemblyPath, assemblyData, manager, candidate, interactive, verifyNativeReader: true));
+            }
+            else
+            {
+                detectedVersion = ReadGameVersion(assemblyPath, assemblyData, manager, bootstrap, interactive);
+                target = PatchTargetResolver.Resolve(info, originalSha256, GetNumericVersion(detectedVersion));
+            }
+            if (!ReferenceEquals(target, bootstrap))
+            {
+                if (target.metadataVersion != bootstrap.metadataVersion)
                 {
-                    (target, detectedVersion) = ResolveDetectedTarget(info, originalSha256,
-                        candidates.Where(candidate => candidate.metadataVersion == bootstrap.metadataVersion),
-                        candidate => ReadGameVersion(assemblyPath, assemblyData, manager, candidate, interactive, verifyNativeReader: true));
+                    // The first parser owns its writable buffer. Verify a fresh input before retrying.
+                    metadata = await File.ReadAllBytesAsync(metadataPath).ConfigureAwait(false);
+                    if (PatchTargetResolver.ComputeSha256(metadata) != originalMetadataSha256)
+                        throw new IOException("Metadata changed while selecting the patch target.");
+                    normalizedHash = await LoadManagerAsync(manager, metadata, target.metadataVersion,
+                        originalMetadataSha256, new[] { target }).ConfigureAwait(false);
                 }
-                else
-                {
-                    detectedVersion = ReadGameVersion(assemblyPath, assemblyData, manager, bootstrap, interactive);
-                    target = PatchTargetResolver.Resolve(info, originalSha256, GetNumericVersion(detectedVersion));
-                }
-                if (!ReferenceEquals(target, bootstrap))
-                {
-                    // Use the selected target's parser and version reader together.
-                    if (target.metadataVersion != bootstrap.metadataVersion)
-                    {
-                        await LoadManagerAsync(manager, normalizedMetadata, target.metadataVersion,
-                            parserMetadataPath).ConfigureAwait(false);
-                    }
-                    GameVersion? confirmedVersion = ReadGameVersion(assemblyPath, assemblyData, manager, target, interactive, verifyNativeReader: automatic);
-                    if (detectedVersion.HasValue && confirmedVersion.HasValue && !detectedVersion.Value.Equals(confirmedVersion.Value))
-                        throw new InvalidDataException("The selected patch target's version reader disagrees with the detected game version.");
-                    detectedVersion = confirmedVersion ?? detectedVersion;
-                }
-                if (!ReferenceEquals(PatchTargetResolver.Resolve(info, originalSha256, GetNumericVersion(detectedVersion)), target))
-                    throw new InvalidDataException("The patch target changed after reloading its configuration.");
+                GameVersion? confirmedVersion = ReadGameVersion(assemblyPath, assemblyData, manager, target, interactive, verifyNativeReader: automatic);
+                if (detectedVersion.HasValue && confirmedVersion.HasValue && !detectedVersion.Value.Equals(confirmedVersion.Value))
+                    throw new InvalidDataException("The selected patch target's version reader disagrees with the detected game version.");
+                detectedVersion = confirmedVersion ?? detectedVersion;
+            }
+            if (!ReferenceEquals(PatchTargetResolver.Resolve(info, originalSha256, GetNumericVersion(detectedVersion)), target))
+                throw new InvalidDataException("The patch target changed after reloading its configuration.");
 
-                return new PatchSession(assemblyData, manager, target, detectedVersion, metadataPath,
-                    originalMetadataSha256, normalizedMetadata) { _patchInfoSha256 = info.SourceSha256 };
-            }
-            finally
-            {
-                if (Directory.Exists(scratchDirectory))
-                    Directory.Delete(scratchDirectory, true);
-            }
+            return new PatchSession(assemblyData, manager, target, detectedVersion, metadataPath,
+                originalMetadataSha256, normalizedHash) { _patchInfoSha256 = info.SourceSha256 };
         }
 
         /// <summary>
@@ -115,8 +115,7 @@ namespace SCPSL_ModPatch.PatchUtils
         /// </summary>
         public void SaveGameAssemblyAndMetadata(Patcher patcher)
         {
-            string normalizedSha256 = PatchTargetResolver.ComputeSha256(NormalizedMetadata);
-            bool writeMetadata = normalizedSha256 != _savedMetadataSha256;
+            bool writeMetadata = _normalizedMetadataSha256 != _savedMetadataSha256;
             using FileStream metadata = new FileStream(MetadataPath, FileMode.Open,
                 writeMetadata ? FileAccess.ReadWrite : FileAccess.Read, FileShare.None);
             using SHA256 hash = SHA256.Create();
@@ -126,25 +125,50 @@ namespace SCPSL_ModPatch.PatchUtils
             SaveGameAssembly(patcher);
             if (writeMetadata)
             {
-                metadata.Position = 4;
-                metadata.Write(NormalizedMetadata, 4, 4);
+                WriteMetadataVersion(metadata);
                 metadata.Flush();
-                _savedMetadataSha256 = normalizedSha256;
+                _savedMetadataSha256 = _normalizedMetadataSha256;
             }
         }
 
         internal void SaveGameAssembly(Patcher patcher) => patcher.SaveGameAssembly(_patchInfoSha256);
 
-        private static async Task LoadManagerAsync(Il2cppManager manager, byte[] normalizedMetadata,
-            int metadataVersion, string parserMetadataPath)
+        internal void WriteMetadataVersion(FileStream metadata)
         {
-            BitConverter.GetBytes(metadataVersion).CopyTo(normalizedMetadata, 4);
-            await File.WriteAllBytesAsync(parserMetadataPath, normalizedMetadata).ConfigureAwait(false);
-            await manager.LoadIl2cppAsync(parserMetadataPath, metadataData: normalizedMetadata).ConfigureAwait(false);
-            await manager.DumpIl2cppAsync().ConfigureAwait(false);
-            await manager.GetScriptJsonAsync().ConfigureAwait(false);
-            await manager.GetMethodsDictionaryAsync().ConfigureAwait(false);
-            manager.RemoveDumpFolder();
+            Span<byte> version = stackalloc byte[4];
+            BinaryPrimitives.WriteInt32LittleEndian(version, _metadataVersion);
+            metadata.Position = 4;
+            metadata.Write(version);
+        }
+
+        private static async Task<string> LoadManagerAsync(Il2cppManager manager, byte[] metadata, int schema,
+            string originalHash, IEnumerable<VersionRangeInfo> candidates)
+        {
+            // Capture the save identity before handing the only metadata buffer to the parser.
+            string normalizedHash = originalHash;
+            if (BitConverter.ToInt32(metadata, 4) != schema)
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(metadata.AsSpan(4), schema);
+                normalizedHash = PatchTargetResolver.ComputeSha256(metadata);
+            }
+            var requested = schema is 31 or 39 ? RequestedMethods(candidates) : null;
+            await manager.LoadSessionAsync(metadata, requested).ConfigureAwait(false);
+            return normalizedHash;
+        }
+
+        internal static HashSet<string> RequestedMethods(IEnumerable<VersionRangeInfo> candidates)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var profile in candidates)
+            {
+                if (profile.methods.gameVersionMethod is { } reader) names.Add(reader.name);
+                foreach (var method in profile.methods.patchMethods)
+                {
+                    names.Add(method.name);
+                    if (!string.IsNullOrEmpty(method.patchifnotexists)) names.Add(method.patchifnotexists);
+                }
+            }
+            return names;
         }
 
         private static GameVersion? ReadGameVersion(string assemblyPath, byte[] assemblyData, Il2cppManager manager,

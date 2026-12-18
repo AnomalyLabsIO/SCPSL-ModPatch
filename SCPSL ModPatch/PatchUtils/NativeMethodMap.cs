@@ -66,7 +66,6 @@ namespace SCPSL_ModPatch.PatchUtils
                 (uint)directory.RelativeVirtualAddress, (uint)directory.Size, executable: null,
                 "PE exception directory");
             RuntimeFunction[] functions = new RuntimeFunction[directory.Size / RUNTIME_FUNCTION_SIZE];
-            Dictionary<(uint Begin, uint End, uint Unwind), int> entryIndices = new Dictionary<(uint Begin, uint End, uint Unwind), int>();
             uint previousBegin = 0;
             for (int i = 0; i < functions.Length; i++)
             {
@@ -79,46 +78,53 @@ namespace SCPSL_ModPatch.PatchUtils
                 if (i > 0 && begin <= previousBegin)
                     throw new InvalidDataException("RUNTIME_FUNCTION entries are unsorted or have duplicate starts.");
 
-                NativeMethodRange range = MapRvaRange(sections, begin, end - begin, executable: true,
-                    $"RUNTIME_FUNCTION record {i}");
+                NativeMethodRange range = MapRvaRange(sections, begin, end - begin, executable: true, "RUNTIME_FUNCTION record");
                 functions[i] = new RuntimeFunction(begin, end, unwind, range);
-                entryIndices.Add((begin, end, unwind), i);
                 previousBegin = begin;
             }
 
             for (int i = 1; i < functions.Length; i++)
                 if (functions[i - 1].End > functions[i].Begin)
                     throw new InvalidDataException("The PE exception directory contains overlapping function RVAs.");
-            RuntimeFunction[] rawOrdered = functions.OrderBy(function => function.Range.Offset).ToArray();
-            for (int i = 1; i < rawOrdered.Length; i++)
-            {
-                if ((long)rawOrdered[i - 1].Range.Offset + rawOrdered[i - 1].Range.Length > rawOrdered[i].Range.Offset)
-                    throw new InvalidDataException("The PE exception directory contains overlapping function ranges.");
-            }
-
+            // Validated sections have disjoint raw ranges. Within a section RVA and raw
+            // order coincide, so non-overlapping RVA ranges cannot overlap on disk.
             for (int i = 0; i < functions.Length; i++)
-                functions[i].ParentIndex = ReadChainParent(image, sections, functions[i], entryIndices);
+                functions[i].ParentIndex = ReadChainParent(image, sections, functions[i], functions);
             int[] roots = ResolveRoots(functions);
-            List<NativeMethodRange> ranges = new List<NativeMethodRange>();
-            foreach (IGrouping<int, int> group in Enumerable.Range(0, functions.Length).GroupBy(index => roots[index]))
+            var fragments = new int[functions.Length];
+            int valid = 0;
+            for (int i = 0; i < functions.Length; i++)
             {
-                RuntimeFunction root = functions[group.Key];
-                RuntimeFunction[] fragments = group.Select(index => functions[index]).OrderBy(function => function.Begin).ToArray();
-                bool contiguous = fragments[0].Begin == root.Begin;
-                for (int i = 1; i < fragments.Length; i++)
-                    contiguous &= fragments[i - 1].End == fragments[i].Begin &&
-                        (long)fragments[i - 1].Range.Offset + fragments[i - 1].Range.Length == fragments[i].Range.Offset;
-                if (!contiguous)
+                int root = roots[i];
+                ref int count = ref fragments[root];
+                if (count < 0) continue;
+                if (count == 0 ? i != root : roots[i - 1] != root ||
+                    functions[i - 1].End != functions[i].Begin ||
+                    functions[i - 1].Range.Offset + functions[i - 1].Range.Length != functions[i].Range.Offset)
                 {
-                    _rangeErrors.Add(root.Range.Offset, "The native function has disjoint chained unwind fragments; a contiguous method search is unsafe.");
+                    if (count > 0) valid--;
+                    count = -1;
+                    _rangeErrors.Add(functions[root].Range.Offset,
+                        "The native function has disjoint chained unwind fragments; a contiguous method search is unsafe.");
                     continue;
                 }
-
-                NativeMethodRange combined = MapRvaRange(sections, root.Begin, fragments[^1].End - root.Begin,
-                    executable: true, "chained native function");
-                ranges.Add(new NativeMethodRange(combined.Offset, combined.Length, fragments.Length));
+                if (++count == 1) valid++;
             }
-            _ranges = ranges.OrderBy(range => range.Offset).ToArray();
+
+            _ranges = new NativeMethodRange[valid];
+            int next = 0;
+            bool sorted = true;
+            for (int i = 0; i < fragments.Length; i++)
+            {
+                int count = fragments[i];
+                if (count <= 0) continue;
+                NativeMethodRange range = count == 1 ? functions[i].Range :
+                    MapRvaRange(sections, functions[i].Begin, functions[i + count - 1].End - functions[i].Begin,
+                        executable: true, "chained native function");
+                if (next > 0 && _ranges[next - 1].Offset > range.Offset) sorted = false;
+                _ranges[next++] = new NativeMethodRange(range.Offset, range.Length, count);
+            }
+            if (!sorted) Array.Sort(_ranges, static (a, b) => a.Offset.CompareTo(b.Offset));
         }
 
         /// <summary>
@@ -151,7 +157,7 @@ namespace SCPSL_ModPatch.PatchUtils
         }
 
         private static int? ReadChainParent(byte[] image, SectionRange[] sections, RuntimeFunction function,
-            Dictionary<(uint Begin, uint End, uint Unwind), int> entryIndices)
+            RuntimeFunction[] functions)
         {
             if (function.Unwind == 0 || (function.Unwind & 3) != 0)
                 throw new InvalidDataException("An UNWIND_INFO RVA is missing or not DWORD aligned.");
@@ -172,9 +178,17 @@ namespace SCPSL_ModPatch.PatchUtils
             (uint Begin, uint End, uint Unwind) parent = (BinaryPrimitives.ReadUInt32LittleEndian(image.AsSpan(chainOffset, 4)),
                 BinaryPrimitives.ReadUInt32LittleEndian(image.AsSpan(chainOffset + 4, 4)),
                 BinaryPrimitives.ReadUInt32LittleEndian(image.AsSpan(chainOffset + 8, 4)));
-            if (!entryIndices.TryGetValue(parent, out int parentIndex))
-                throw new InvalidDataException("A chained UNWIND_INFO record does not identify an exact RUNTIME_FUNCTION entry.");
-            return parentIndex;
+            int low = 0, high = functions.Length - 1;
+            while (low <= high)
+            {
+                int mid = low + (high - low) / 2;
+                ref readonly var candidate = ref functions[mid];
+                if (candidate.Begin < parent.Begin) low = mid + 1;
+                else if (candidate.Begin > parent.Begin) high = mid - 1;
+                else if (candidate.End == parent.End && candidate.Unwind == parent.Unwind) return mid;
+                else break;
+            }
+            throw new InvalidDataException("A chained UNWIND_INFO record does not identify an exact RUNTIME_FUNCTION entry.");
         }
 
         private static int[] ResolveRoots(RuntimeFunction[] functions)
@@ -184,21 +198,23 @@ namespace SCPSL_ModPatch.PatchUtils
             {
                 if (roots[i] >= 0)
                     continue;
-                List<int> path = new List<int>();
-                HashSet<int> visited = new HashSet<int>();
+                // -1 is unseen, -2 is on this walk. Compress the path in a second pass.
                 int current = i;
-                while (roots[current] < 0)
+                while (roots[current] == -1 && functions[current].ParentIndex is int parent)
                 {
-                    if (!visited.Add(current))
-                        throw new InvalidDataException("The chained UNWIND_INFO records contain a cycle.");
-                    path.Add(current);
-                    if (functions[current].ParentIndex is not int parent)
-                        break;
+                    roots[current] = -2;
                     current = parent;
                 }
-                int root = roots[current] >= 0 ? roots[current] : current;
-                foreach (int index in path)
-                    roots[index] = root;
+                if (roots[current] == -2)
+                    throw new InvalidDataException("The chained UNWIND_INFO records contain a cycle.");
+                int root = roots[current] == -1 ? current : roots[current];
+                roots[current] = root;
+                current = i;
+                while (roots[current] == -2)
+                {
+                    roots[current] = root;
+                    current = functions[current].ParentIndex!.Value;
+                }
             }
             return roots;
         }
@@ -234,7 +250,7 @@ namespace SCPSL_ModPatch.PatchUtils
             return new NativeMethodRange((int)rawOffset, (int)length);
         }
 
-        private sealed class RuntimeFunction
+        private struct RuntimeFunction
         {
             public uint Begin { get; }
             public uint End { get; }
@@ -248,6 +264,7 @@ namespace SCPSL_ModPatch.PatchUtils
                 End = end;
                 Unwind = unwind;
                 Range = range;
+                ParentIndex = null;
             }
         }
 

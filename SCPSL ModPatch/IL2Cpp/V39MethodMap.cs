@@ -9,10 +9,10 @@ internal static class V39MethodMap
 {
     internal readonly record struct Definition(string Image, uint Token, string Name, ulong Rva);
 
-    public static ScriptJson Create(Metadata metadata, Il2Cpp binary, byte[] image)
+    public static ScriptJson Create(Metadata metadata, Il2Cpp binary, byte[] image, HashSet<string>? requested = null)
     {
         var script = new ScriptJson();
-        foreach (Definition definition in ReadDefinitions(metadata, binary, image))
+        foreach (Definition definition in ReadDefinitions(metadata, binary, image, requested))
         {
             if (definition.Rva == 0)
                 continue;
@@ -28,7 +28,7 @@ internal static class V39MethodMap
         return script;
     }
 
-    internal static IEnumerable<Definition> ReadDefinitions(Metadata metadata, Il2Cpp binary, byte[] image)
+    internal static IEnumerable<Definition> ReadDefinitions(Metadata metadata, Il2Cpp binary, byte[] image, HashSet<string>? requested = null)
     {
         using var reader = new PEReader(new MemoryStream(image, writable: false));
         PEHeaders headers = reader.PEHeaders;
@@ -80,6 +80,7 @@ internal static class V39MethodMap
         }
 
         string[] typeNames = GetTypeNames(metadata, parents);
+        var requestedTypes = requested?.Select(name => name.Split("$$", 2)[0]).ToHashSet(StringComparer.Ordinal);
         if (modulePointers.Sum(pointers => (long)pointers.Length) != metadata.methodDefs.Length)
             throw new InvalidDataException("IL2CPP v39 definition and native slot counts differ.");
         for (int i = 0; i < typesByMethod.Length; i++)
@@ -97,12 +98,26 @@ internal static class V39MethodMap
 
             ulong pointer = modulePointers[owner][slot];
             ulong rva = pointer == 0 ? 0 : binary.GetRVA(pointer);
-            string name = typeNames[type] + "$$" + ReadName(metadata, method.nameIndex);
-            if (pointer != 0 && (rva == 0 || !codeSections.Any(section => ContainsCode(section, rva, image.Length) &&
-                binary.MapVATR(pointer) == (ulong)section.PointerToRawData + rva - (ulong)section.VirtualAddress)))
-                throw new InvalidDataException($"IL2CPP v39 method '{name}' points outside executable file-backed PE data.");
-            yield return new Definition(imageNames[owner], method.token, name, rva);
+            string methodName = ReadName(metadata, method.nameIndex);
+            if (pointer != 0 && !ValidPointer(codeSections, binary, pointer, rva, image.Length))
+                throw new InvalidDataException($"IL2CPP v39 method '{typeNames[type]}$${methodName}' points outside executable file-backed PE data.");
+
+            // Filter only after validating every slot, including unrequested methods.
+            if (requestedTypes != null && !requestedTypes.Contains(typeNames[type])) continue;
+            string name = typeNames[type] + "$$" + methodName;
+            if (requested == null || requested.Contains(name))
+                yield return new Definition(imageNames[owner], method.token, name, rva);
         }
+    }
+
+    private static bool ValidPointer(SectionHeader[] sections, Il2Cpp binary, ulong pointer, ulong rva, int length)
+    {
+        if (rva == 0) return false;
+        foreach (var section in sections)
+            if (ContainsCode(section, rva, length) &&
+                binary.MapVATR(pointer) == (ulong)section.PointerToRawData + rva - (ulong)section.VirtualAddress)
+                return true;
+        return false;
     }
 
     private static bool ContainsCode(SectionHeader section, ulong rva, int length) =>

@@ -73,7 +73,8 @@ namespace SCPSL_ModPatch.PatchUtils
 
     public class GameVersionMethodInfo
     {
-        public string name = "GameCore.Version$$.cctor";
+        internal const string DefaultName = "GameCore.Version$$.cctor";
+        public string name = DefaultName;
         public bool autoFindOffsets = false;
         public bool hasDemoBuildTypes = false;
         public int majorOffset;

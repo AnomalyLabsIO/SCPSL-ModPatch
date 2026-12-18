@@ -18,27 +18,22 @@ namespace SCPSL_ModPatch
         Configuration _config;
         PatchInfo _patchInfo;
 
-        byte[] _gameAssemblyData = Array.Empty<byte>();
         string GamePath { get => _config.GameFolder_Path; }
         string GameAssemblyPath { get => @$"{GamePath}\GameAssembly.dll"; }
 
-        Il2cppManager _il2CppManager = new Il2cppManager(Array.Empty<byte>());
         PatchSession? _patchSession;
+        string? _loadedAssemblyPath;
         GameVersion? _gameVersion;
         readonly string _defaultGameVersionString;
         bool _isIl2cppLoading = false;
         bool _isPatchInfoUpdating = false;
 
-        VersionRangeInfo? _il2cppLoadedVersionRange;
-        string? _il2cppLoadedAssemblyPath;
-        VersionRangeInfo Il2cppLoadedVersionRange
+        private void ClearLoadedGame()
         {
-            get
-            {
-                if (_il2cppLoadedVersionRange == null)
-                    throw new NullReferenceException("IL2CPP is not loaded.");
-                return _il2cppLoadedVersionRange;
-            }
+            _patchSession = null;
+            _loadedAssemblyPath = null;
+            _gameVersion = null;
+            ChangeVersionTextBoxLines(1, _defaultGameVersionString);
         }
 
         public MainForm()
@@ -107,7 +102,7 @@ namespace SCPSL_ModPatch
             versionComboBox.Enabled = !busy;
             openSettingsButton.Enabled = !busy;
             updatePatchInfoButton.Enabled = !busy && !_config.CustomPatchInfoEnable;
-            bool loaded = !busy && _il2cppLoadedVersionRange != null && IsIl2cppLoadedForSelectedVersionRange();
+            bool loaded = !busy && IsIl2cppLoadedForSelectedVersionRange();
             patchButton.Enabled = loaded;
             changeVersionButton.Enabled = loaded && _gameVersion?.type.HasValue == true;
             patchInfoToolTip.SetToolTip(updatePatchInfoButton, _config.CustomPatchInfoEnable
@@ -133,11 +128,7 @@ namespace SCPSL_ModPatch
             try
             {
                 _patchInfo = await Updater.UpdatePatchInfoAsync(PATCHINFO_FILENAME);
-                _patchSession = null;
-                _il2cppLoadedVersionRange = null;
-                _il2cppLoadedAssemblyPath = null;
-                _gameVersion = null;
-                ChangeVersionTextBoxLines(1, _defaultGameVersionString);
+                ClearLoadedGame();
                 UpdateVersionComboBox();
             }
             catch (Exception ex)
@@ -156,6 +147,8 @@ namespace SCPSL_ModPatch
             using SettingsForm settingsForm = new SettingsForm();
             settingsForm.ShowDialog(this);
             _config = SettingsForm.GetConfiguration();
+            if (_patchSession != null && !string.Equals(_loadedAssemblyPath, GameAssemblyPath, StringComparison.OrdinalIgnoreCase))
+                ClearLoadedGame();
             UpdateControls();
         }
 
@@ -171,21 +164,14 @@ namespace SCPSL_ModPatch
             UpdateControls();
             var initButtonText = il2cppButton.Text;
             il2cppButton.Text = "Loading game...";
-            _il2cppLoadedVersionRange = null;
-            _il2cppLoadedAssemblyPath = null;
-            _patchSession = null;
-            _gameVersion = null;
-            ChangeVersionTextBoxLines(1, _defaultGameVersionString);
+            ClearLoadedGame();
 
             try
             {
                 PatchSession session = await PatchSession.LoadAsync(GamePath, _patchInfo,
                     versionComboBox.SelectedItem as VersionRangeInfo);
-                _gameAssemblyData = session.AssemblyData;
                 _patchSession = session;
-                _il2CppManager = session.Manager;
-                _il2cppLoadedVersionRange = session.Target;
-                _il2cppLoadedAssemblyPath = GameAssemblyPath;
+                _loadedAssemblyPath = GameAssemblyPath;
                 versionComboBox.SelectedItem = session.Target;
                 _gameVersion = session.Target.methods.gameVersionMethod == null ? null : session.DetectedVersion;
                 if (session.DetectedVersion.HasValue)
@@ -222,55 +208,47 @@ namespace SCPSL_ModPatch
             versionTextBox.Lines = textLines;
         }
 
-        private bool Il2cppValidation()
+        private PatchSession? GetLoadedGame()
         {
             if (_isIl2cppLoading)
             {
                 MessageBox.Show(IL2CPP_IS_LOADING_MESSAGE, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
+                return null;
             }
 
-            if (!_il2CppManager.IsIl2cppLoaded || _il2cppLoadedVersionRange == null || _patchSession == null)
+            if (_patchSession == null || !_patchSession.Manager.IsIl2cppLoaded)
             {
                 MessageBox.Show(IL2CPP_IS_NOT_LOADED_MESSAGE, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
+                return null;
             }
-
-            return true;
-        }
-
-        private bool LoadedGameValidation()
-        {
-            if (!Il2cppValidation())
-                return false;
 
             if (string.IsNullOrEmpty(GamePath))
             {
                 MessageBox.Show(GAME_PATH_IS_EMPTY_MESSAGE, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
+                return null;
             }
 
             if (!IsIl2cppLoadedForSelectedVersionRange())
             {
                 MessageBox.Show(IL2CPP_LOADED_FOR_DIFFERENT_VERSIONS_MESSAGE, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return false;
+                return null;
             }
 
-            return true;
+            return _patchSession;
         }
 
         private void patchButton_Click(object sender, EventArgs e)
         {
-            if (!LoadedGameValidation())
+            if (GetLoadedGame() is not { } session)
                 return;
 
-            Patcher patcher = new Patcher(GameAssemblyPath, _gameAssemblyData, _il2CppManager, Il2cppLoadedVersionRange);
+            Patcher patcher = new Patcher(GameAssemblyPath, session.AssemblyData, session.Manager, session.Target);
             bool saveStarted = false;
             try
             {
                 patcher.PatchGameAssembly();
                 saveStarted = true;
-                _patchSession!.SaveGameAssemblyAndMetadata(patcher);
+                session.SaveGameAssemblyAndMetadata(patcher);
                 bool launcherReplaced = patcher.ReplaceLauncher(GamePath);
                 MessageBox.Show(launcherReplaced
                     ? "GameAssembly.dll was patched and SCPSL.exe was replaced with the clean launcher.\r\n\r\nNative game files are not backed up automatically."
@@ -287,15 +265,14 @@ namespace SCPSL_ModPatch
             }
             finally
             {
-                _il2cppLoadedVersionRange = null;
-                _patchSession = null;
+                ClearLoadedGame();
                 UpdateControls();
             }
         }
 
         private void changeVersionButton_Click(object sender, EventArgs e)
         {
-            if (!LoadedGameValidation())
+            if (GetLoadedGame() is not { } session)
                 return;
 
             if (_gameVersion == null)
@@ -315,7 +292,7 @@ namespace SCPSL_ModPatch
             try
             {
                 changeVersionForm = new ChangeVersionForm(_gameVersion.Value,
-                    Il2cppLoadedVersionRange.methods.gameVersionMethod?.hasDemoBuildTypes == true);
+                    session.Target.methods.gameVersionMethod?.hasDemoBuildTypes == true);
             }
             catch (Exception ex)
             {
@@ -328,16 +305,15 @@ namespace SCPSL_ModPatch
             if (!changeVersionForm.versionChanged)
                 return;
 
-            Patcher patcher = new Patcher(GameAssemblyPath, _gameAssemblyData, _il2CppManager, Il2cppLoadedVersionRange);
+            Patcher patcher = new Patcher(GameAssemblyPath, session.AssemblyData, session.Manager, session.Target);
             try
             {
                 patcher.ChangeGameVersion(changeVersionForm.version);
-                _patchSession!.SaveGameAssemblyAndMetadata(patcher);
+                session.SaveGameAssemblyAndMetadata(patcher);
             }
             catch (Exception ex)
             {
-                _il2cppLoadedVersionRange = null;
-                _patchSession = null;
+                ClearLoadedGame();
                 MessageBox.Show(ex.Message, "Version change failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 UpdateControls();
                 return;
@@ -346,12 +322,8 @@ namespace SCPSL_ModPatch
             ChangeVersionTextBoxLines(1, _gameVersion.Value.ToString());
         }
 
-        private bool IsIl2cppLoadedForSelectedVersionRange()
-        {
-            if (_il2cppLoadedVersionRange == versionComboBox.SelectedItem &&
-                string.Equals(_il2cppLoadedAssemblyPath, GameAssemblyPath, StringComparison.OrdinalIgnoreCase))
-                return true;
-            return false;
-        }
+        private bool IsIl2cppLoadedForSelectedVersionRange() =>
+            _patchSession != null && _patchSession.Target == versionComboBox.SelectedItem &&
+            string.Equals(_loadedAssemblyPath, GameAssemblyPath, StringComparison.OrdinalIgnoreCase);
     }
 }

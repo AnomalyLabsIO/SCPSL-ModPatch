@@ -375,7 +375,7 @@
       }
     },
     { // Targets the updated 2026-11-15 private beta demo build; other 15.0 binaries need verification.
-      "versionRange": "15.0.0 (private-beta)",
+      "versionRange": "15.0.0 (beta)",
       "version": "15.0.0",
       "buildTypeOverride": 0,
       "cleanLauncherPath": "./clean_launchers/6000.4.11f1/SCPSL.exe",

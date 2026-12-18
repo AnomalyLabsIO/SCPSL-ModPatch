@@ -206,8 +206,7 @@ namespace SCPSL_ModPatch.CommandLine
             result.UnityVersion = PatchSession.ReadUnityVersion(options.GameDirectory);
             result.MetadataVersion = session.Target.metadataVersion;
             result.MetadataMode = options.MetadataMode;
-            result.MetadataNormalizedForParser = !string.Equals(PatchTargetResolver.ComputeSha256(session.NormalizedMetadata),
-                session.OriginalMetadataSha256, StringComparison.OrdinalIgnoreCase);
+            result.MetadataNormalizedForParser = session.MetadataNormalizedForParser;
             byte[]? launcher = null;
             if (!options.PatchOnly)
             {
@@ -279,8 +278,7 @@ namespace SCPSL_ModPatch.CommandLine
                 {
                     if (!string.Equals(Convert.ToHexString(hash.ComputeHash(metadata)), session.OriginalMetadataSha256, StringComparison.OrdinalIgnoreCase))
                         throw new IOException("Metadata changed before saving its header.");
-                    metadata.Position = 4;
-                    metadata.Write(session.NormalizedMetadata, 4, 4);
+                    session.WriteMetadataVersion(metadata);
                 }
             }
             if (launcher != null)

@@ -7,7 +7,6 @@ namespace SCPSL_ModPatch.IL2Cpp
 {
     internal class Il2cppManager
     {
-        const string IL2CPP_FOLDER = @".\il2cppdumper";
         public const string IL2CPP_LOAD_ERROR_MESSAGE = "The IL2CPP game files could not be loaded.\r\n" +
             "Check the game folder and initial patch profile.";
 
@@ -18,13 +17,12 @@ namespace SCPSL_ModPatch.IL2Cpp
 
         Il2Cpp? _il2Cpp;
         Metadata? _metadata;
-        byte[] _gameAssemblyData;
+        readonly byte[] _gameAssemblyData;
         ScriptJson? _scriptJson;
         Dictionary<string, ScriptMethod>? _methodsDictionary;
         Dictionary<string, IReadOnlyCollection<ulong>>? _methodAddresses;
         NativeMethodMap? _nativeMethodMap;
         string? _nativeMethodMapSha256;
-        readonly string _dumpDirectory;
         readonly bool _interactive;
         public string OriginalAssemblySha256 { get; }
         internal string SavedAssemblySha256 { get; set; }
@@ -67,24 +65,20 @@ namespace SCPSL_ModPatch.IL2Cpp
             }
         }
 
-        public Il2cppManager(byte[] gameAssemblyData, string? dumpDirectory = null, bool interactive = true)
+        public Il2cppManager(byte[] gameAssemblyData, bool interactive = true)
         {
             _gameAssemblyData = gameAssemblyData;
-            _dumpDirectory = Path.GetFullPath(dumpDirectory ?? IL2CPP_FOLDER);
             _interactive = interactive;
             OriginalAssemblySha256 = Convert.ToHexString(SHA256.HashData(gameAssemblyData));
             SavedAssemblySha256 = OriginalAssemblySha256;
         }
 
-        private void LoadIl2cpp(byte[] gameAssemblyData, string metadataPath, double? metadataVersion = null, byte[]? metadataData = null)
+        private void LoadOwnedMetadata(byte[] parserMetadata, double? metadataVersion, HashSet<string>? requestedMethods)
         {
+            byte[] gameAssemblyData = _gameAssemblyData;
             if (gameAssemblyData == null || gameAssemblyData.Length == 0)
             {
                 throw new ArgumentException("GameAssembly data is null or empty.");
-            }
-            if (!File.Exists(metadataPath))
-            {
-                throw new ArgumentException($"Couldn't find {Path.GetFileName(metadataPath)}. Please type correct path to your game.");
             }
 
             Config il2cppConfig = new Config();
@@ -104,15 +98,20 @@ namespace SCPSL_ModPatch.IL2Cpp
 
             try
             {
-                byte[] parserMetadata = metadataData ?? File.ReadAllBytes(metadataPath);
-                // Keep the parser's writable stream separate from the metadata saved by the session.
-                Il2CppDumperWorker.Init(gameAssemblyData, metadataData == null ? parserMetadata : (byte[])parserMetadata.Clone(),
-                    il2cppConfig, out _metadata, out _il2Cpp, _interactive);
+                Il2CppDumperWorker.Init(gameAssemblyData, parserMetadata, il2cppConfig, out _metadata, out _il2Cpp, _interactive);
                 if (_metadata.Version == 39)
                 {
                     Console.WriteLine("Mapping IL2CPP metadata v39 methods...");
-                    _scriptJson = V39MethodMap.Create(_metadata, _il2Cpp, gameAssemblyData);
-                    Console.WriteLine($"Mapped {_scriptJson.ScriptMethod.Count} native methods.");
+                    _scriptJson = V39MethodMap.Create(_metadata, _il2Cpp, gameAssemblyData, requestedMethods);
+                    Console.WriteLine($"Retained {_scriptJson.ScriptMethod.Count} native methods.");
+                }
+                else if (_metadata.Version == 31 && requestedMethods != null)
+                {
+                    // Only a requested but missing default reader needs legacy labels and strings.
+                    var methods = V31MethodMap.Create(_metadata, _il2Cpp, requestedMethods);
+                    if (!requestedMethods.Contains(GameVersionMethodInfo.DefaultName) ||
+                        methods.ScriptMethod.Any(method => method.Name == GameVersionMethodInfo.DefaultName))
+                        _scriptJson = methods;
                 }
             }
             catch (Exception ex) when (ex is not FileIsProtectedException)
@@ -132,7 +131,9 @@ namespace SCPSL_ModPatch.IL2Cpp
 
         public void LoadIl2cpp(string metadataPath, double? metadataVersion = null, byte[]? metadataData = null)
         {
-            LoadIl2cpp(_gameAssemblyData, metadataPath, metadataVersion, metadataData);
+            // External callers keep their own buffer. The parser uses a writable stream.
+            LoadOwnedMetadata(metadataData == null ? File.ReadAllBytes(metadataPath) : (byte[])metadataData.Clone(),
+                metadataVersion, null);
         }
 
         public async Task LoadIl2cppAsync(string metadataPath, double? metadataVersion = null, byte[]? metadataData = null)
@@ -140,40 +141,32 @@ namespace SCPSL_ModPatch.IL2Cpp
             await Task.Run(() => LoadIl2cpp(metadataPath, metadataVersion, metadataData));
         }
 
-        public void DumpIl2cpp()
+        internal async Task LoadSessionAsync(byte[] parserMetadata, HashSet<string>? requestedMethods)
         {
-            if (_metadata?.Version == 39)
-                return; // The validated method map was built directly during loading.
-            if (!Directory.Exists(_dumpDirectory))
-                Directory.CreateDirectory(_dumpDirectory);
-
-            Il2CppDumperWorker.Dump(Metadata, IL2CPP, _dumpDirectory + Path.DirectorySeparatorChar);
-            GC.Collect();
-            GC.WaitForPendingFinalizers();
+            await Task.Run(() => LoadOwnedMetadata(parserMetadata, null, requestedMethods)).ConfigureAwait(false);
+            if (_scriptJson == null)
+                _scriptJson = await LoadLegacyDumpAsync().ConfigureAwait(false);
+            GetMethodsDictionary();
         }
 
-        public async Task DumpIl2cppAsync()
+        private async Task<ScriptJson> LoadLegacyDumpAsync()
         {
-            await Task.Run(() => DumpIl2cpp());
-        }
-
-        public async Task GetScriptJsonAsync()
-        {
-            if (_metadata?.Version == 39)
-                return;
-            string scriptPath = Path.Combine(_dumpDirectory, "script.json");
-            if (!File.Exists(scriptPath))
-                throw new Exception("Script file is not found. First dump il2cpp.");
-            ScriptJson? scriptJson;
-            using (FileStream scriptStream = File.OpenRead(scriptPath))
+            string directory = Path.Combine(Path.GetTempPath(), "SCPSL-ModPatch", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
             {
-                scriptJson = await System.Text.Json.JsonSerializer.DeserializeAsync<ScriptJson>(scriptStream, _scriptJsonOptions);
+                Il2CppDumperWorker.Dump(Metadata, IL2CPP, directory + Path.DirectorySeparatorChar);
+                // Release the legacy generator's large temporary graph before reading script.json.
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                using var stream = File.OpenRead(Path.Combine(directory, "script.json"));
+                return await System.Text.Json.JsonSerializer.DeserializeAsync<ScriptJson>(stream, _scriptJsonOptions).ConfigureAwait(false)
+                    ?? throw new InvalidDataException("Couldn't deserialize JSON file.");
             }
-            if (scriptJson == null)
-                throw new Exception("Couldn't deserialize JSON file.");
-            _scriptJson = scriptJson;
-            _methodsDictionary = null;
-            _methodAddresses = null;
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
         }
 
         public void GetMethodsDictionary()
@@ -181,12 +174,7 @@ namespace SCPSL_ModPatch.IL2Cpp
             _methodsDictionary = new Dictionary<string, ScriptMethod>();
             _methodAddresses = null;
             foreach (ScriptMethod method in ScriptJson.ScriptMethod)
-            {
-                string methodName = method.Name;
-                if (_methodsDictionary.ContainsKey(methodName))
-                    continue;
-                _methodsDictionary.Add(methodName, method);
-            }
+                _methodsDictionary.TryAdd(method.Name, method);
         }
 
         /// <summary>
@@ -250,14 +238,6 @@ namespace SCPSL_ModPatch.IL2Cpp
         public async Task GetMethodsDictionaryAsync()
         {
             await Task.Run(() => GetMethodsDictionary());
-        }
-
-        public void RemoveDumpFolder()
-        {
-            if (Directory.Exists(_dumpDirectory))
-            {
-                Directory.Delete(_dumpDirectory, true);
-            }
         }
     }
 }

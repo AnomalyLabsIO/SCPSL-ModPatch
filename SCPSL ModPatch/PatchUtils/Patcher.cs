@@ -341,8 +341,8 @@ namespace SCPSL_ModPatch.PatchUtils
         {
             get
             {
-                return _versionRangeInfo.methods.gameVersionMethod?.name == "GameCore.Version$$.cctor" &&
-                    !_il2cppManager.ScriptJson.ScriptMethod.Any(method => method.Name == "GameCore.Version$$.cctor");
+                return _versionRangeInfo.methods.gameVersionMethod?.name == GameVersionMethodInfo.DefaultName &&
+                    !_il2cppManager.ScriptJson.ScriptMethod.Any(method => method.Name == GameVersionMethodInfo.DefaultName);
             }
         }
 
