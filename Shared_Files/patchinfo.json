@@ -376,7 +376,6 @@
     {
       "versionRange": "15.0.0 (beta)",
       "version": "15.0.0",
-      "buildTypeOverride": 0,
       "cleanLauncherPath": "./clean_launchers/6000.4.11f1/SCPSL.exe",
       "cleanLauncherUrl": "https://raw.githubusercontent.com/AnomalyLabsIO/SCPSL-ModPatch/refs/heads/master/Shared_Files/clean_launchers/6000.4.11f1/SCPSL.exe",
       "metadataVersion": 39,
