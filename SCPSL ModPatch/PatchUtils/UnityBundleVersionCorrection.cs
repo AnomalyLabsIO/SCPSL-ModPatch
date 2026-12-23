@@ -14,6 +14,7 @@ namespace SCPSL_ModPatch.PatchUtils
         public string Before { get; }
         public string After { get; }
         public string OriginalSha256 { get; }
+        internal byte[] Output => _output;
         public string Status => Before == After ? "already-correct" : "applied";
 
         UnityBundleVersionCorrection(string path, string before, string after, byte[] input, byte[] output)

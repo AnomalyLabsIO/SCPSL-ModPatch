@@ -2,8 +2,9 @@ using System.Reflection;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using SCPSL.ModPatch.Format;
+using Method = SCPSL.ModPatch.Format.PatchReceipt.Method;
+using Write = SCPSL.ModPatch.Format.PatchReceipt.Write;
 
 namespace SCPSL_ModPatch.PatchUtils;
 
@@ -11,58 +12,34 @@ internal static class PatchStamp
 {
     private sealed record Stamp(int SchemaVersion, string BaseDllSha256, string ModPatchVersion, string PatchInfoSha256,
         string Profile, string? GameVersion, string? GameBuildType, string? UnityVersion, int MetadataVersion, List<Method> Patches);
-    private sealed record Method([property: JsonPropertyName("method")] string MethodName, List<Write> Writes);
-    private sealed record Write(
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PatchMethodIndex,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Source,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? FileOffset,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? BeforeHex,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AfterHex)
-    {
-        // Older schema-1 writers emitted this marker. Validate it only when reading an old record.
-        [JsonPropertyName("verified")]
-        public bool LegacyVerified
-        {
-            init
-            {
-                if (!value) throw new InvalidDataException("Invalid legacy verified field in ModPatch resource.");
-            }
-        }
-    }
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
     internal static string Save(string path, byte[] image, string expectedHash, string inputHash, string feedHash,
-        VersionRangeInfo profile, GameVersion? version, IReadOnlyList<AppliedWrite> writes)
+        VersionRangeInfo profile, GameVersion? version, IReadOnlyList<AppliedWrite> writes, string? stagedPath = null,
+        bool allowEmptyPlan = false)
     {
-        using var original = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete);
+        using var original = stagedPath == null
+            ? new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Delete)
+            : File.OpenRead(path);
         using var hash = SHA256.Create();
         if (Convert.ToHexString(hash.ComputeHash(original)) != expectedHash)
             throw new InvalidDataException("GameAssembly.dll changed on disk after loading. Load the game again before saving.");
-        original.Position = 0;
-        byte[]? previous = ModPatchResourceReader.ReadPayload(original);
-        var prior = previous == null ? null : JsonSerializer.Deserialize<Stamp>(previous, Json)
-            ?? throw new InvalidDataException("Invalid ModPatch resource.");
-        if (prior != null && (prior.SchemaVersion != 1 || prior.Patches == null ||
-            prior.BaseDllSha256 is not { Length: 64 } || !prior.BaseDllSha256.All(Uri.IsHexDigit)))
-            throw new InvalidDataException("Unsupported or invalid ModPatch resource.");
-        var methods = prior?.Patches ?? new List<Method>();
+        var prior = PatchReceipt.Read(original);
+        var methods = prior?.Methods ?? new List<Method>();
         // Only version edits can precede the one supported game patch. Carry their net effects forward.
-        foreach (var method in methods)
-        foreach (var write in method.Writes)
+        if (methods.SelectMany(m => m.Writes).Any(w => w.Source != "gameVersionEdit"))
+            throw new InvalidDataException("GameAssembly.dll has already been patched. Restore the clean DLL before patching again.");
+        if (!allowEmptyPlan && writes.Count == 0)
         {
-            if (write.Source != "gameVersionEdit" || write.PatchMethodIndex != null)
-                throw new InvalidDataException("GameAssembly.dll has already been patched. Restore the clean DLL before patching again.");
-            if (write.FileOffset is not int offset || offset < 0 || offset >= original.Length ||
-                write.BeforeHex?.Length != 2 || !write.BeforeHex.All(Uri.IsHexDigit) ||
-                write.AfterHex?.Length != 2 || !write.AfterHex.All(Uri.IsHexDigit))
-                throw new InvalidDataException("Invalid version edit in the existing ModPatch resource.");
-            original.Position = offset;
-            if (original.ReadByte() != Convert.FromHexString(write.AfterHex)[0])
-                throw new InvalidDataException("The existing version edit does not match GameAssembly.dll.");
-        }
-        if (prior != null && writes.Count == 0 && feedHash == prior.PatchInfoSha256 && profile.ToString() == prior.Profile)
+            if (stagedPath != null)
+            {
+                original.Position = 0;
+                using var copy = new FileStream(stagedPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                original.CopyTo(copy);
+            }
             return expectedHash;
+        }
         foreach (var write in writes) Record(methods, write);
         methods.RemoveAll(method => method.Writes.Count == 0);
         string baseHash = prior?.BaseDllSha256 ?? Unpacker.GetBaseHash(path, inputHash).ToLowerInvariant();
@@ -71,11 +48,15 @@ internal static class PatchStamp
             PatchSession.ReadUnityVersion(Path.GetDirectoryName(Path.GetFullPath(path))!), profile.metadataVersion, methods);
         byte[] payload = JsonSerializer.SerializeToUtf8Bytes(stamp, Json);
 
-        string stage = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, $".modpatch-{Guid.NewGuid():N}.dll");
+        string stage = stagedPath ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, $".modpatch-{Guid.NewGuid():N}.dll");
+        bool cleanup = false;
         try
         {
             using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                cleanup = true;
                 output.Write(image);
+            }
             PeResourceWriter.Update(stage, payload, image);
             string finalHash;
             using (var finished = File.OpenRead(stage))
@@ -105,10 +86,12 @@ internal static class PatchStamp
                     VerifyBytes(finished, offset, expected);
                 }
             }
-            File.Replace(stage, path, null);
+            if (stagedPath == null)
+                File.Replace(stage, path, null);
+            cleanup = false;
             return finalHash;
         }
-        finally { File.Delete(stage); }
+        finally { if (cleanup) File.Delete(stage); }
     }
 
     private static void Record(List<Method> methods, AppliedWrite applied)
@@ -116,26 +99,21 @@ internal static class PatchStamp
         var group = methods.FirstOrDefault(method => method.MethodName == applied.Method);
         if (group == null) methods.Add(group = new Method(applied.Method, new List<Write>()));
         // A configured patch can supersede an earlier version byte anywhere in its resolved range.
-        string? before = null;
+        var before = (byte[])applied.Before.Clone();
         foreach (var method in methods)
         {
             foreach (var old in method.Writes.Where(w => w.FileOffset >= applied.Offset &&
                 w.FileOffset < (long)applied.Offset + applied.After.Length).ToArray())
             {
-                if (applied.Source != null && old.FileOffset == applied.Offset) before = old.BeforeHex!;
+                if (old.Source != "gameVersionEdit")
+                    throw new InvalidDataException("A patch overlaps an earlier configured write.");
+                before[old.FileOffset!.Value - applied.Offset] = Convert.FromHexString(old.BeforeHex!)[0];
                 method.Writes.Remove(old);
             }
         }
-        if (applied.PatchMethodIndex.HasValue)
-            group.Writes.Add(new Write(applied.PatchMethodIndex, null, applied.Offset,
-                Convert.ToHexString(applied.Before).ToLowerInvariant(), Convert.ToHexString(applied.After).ToLowerInvariant()));
-        else
-        {
-            before ??= Convert.ToHexString(applied.Before).ToLowerInvariant();
-            string after = Convert.ToHexString(applied.After).ToLowerInvariant();
-            if (applied.Source != "gameVersionEdit" || before != after)
-                group.Writes.Add(new Write(null, applied.Source, applied.Offset, before, after));
-        }
+        if (applied.Source != "gameVersionEdit" || !before.AsSpan().SequenceEqual(applied.After))
+            group.Writes.Add(new Write(applied.PatchMethodIndex, applied.Source, applied.Offset,
+                Convert.ToHexString(before).ToLowerInvariant(), Convert.ToHexString(applied.After).ToLowerInvariant()));
     }
 
     private static void VerifyBytes(FileStream file, int offset, byte[] expected)

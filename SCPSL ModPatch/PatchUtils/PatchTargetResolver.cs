@@ -66,10 +66,13 @@ namespace SCPSL_ModPatch.PatchUtils
         public static VersionRangeInfo Resolve(PatchInfo info, string originalSha256, Version? version)
         {
             return ResolveOrDefault(info, originalSha256, version) ??
-                throw new InvalidDataException(version == null
+                throw Unsupported(version == null
                     ? "The game version could not be detected and no DLL hash target matches."
                     : $"No patch target matches game version {version}.");
         }
+
+        internal static InvalidDataException Unsupported(string message) =>
+            new(message) { Data = { ["ModPatchCode"] = "unsupported-game" } };
 
         internal static VersionRangeInfo? ResolveOrDefault(PatchInfo info, string originalSha256, Version? version)
         {

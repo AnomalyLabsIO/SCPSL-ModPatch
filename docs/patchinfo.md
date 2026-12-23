@@ -31,7 +31,7 @@ Both downloads use the same schema:
 
 An empty `patchMethods` array describes no native edits; the IL2CPP workflow still handles metadata and the launcher. The example above illustrates structure, not useful authentication patches.
 
-CLI `--patch-info PATH` chooses a definitions file and defaults to the copy beside the executable. The GUI uses `patchinfo.json` in its working directory unless **Use a custom patchinfo.json file** is enabled. Restart the GUI after changing its custom-file setting so the new definitions are loaded. CLI deserialization rejects unknown JSON members; GUI loading does not use that strict unknown-member setting. Use the documented field names and types rather than relying on reader differences.
+Both interfaces use `patchinfo.json` beside the executable by default. Use `--patch-info PATH` or select custom definitions in the GUI. Settings changes reload the definitions. CLI deserialization rejects unknown JSON members. Use `validate` to check feed syntax, selectors, patch syntax and nonempty patch lists for companion use. Use `plan` to resolve a specific game's methods and launcher. Legacy standalone profiles with an empty patch list can still be applied.
 
 The CLI uses Json.NET for manifest loading, report-path discovery and result serialization. Discovery accepts the production parser's comments, trailing commas and case-insensitive member names; execution still rejects unknown schema members. Avoid duplicate properties: discovery conservatively protects every case variant of a recognized input path. If an existing manifest cannot be parsed or inspected, the CLI fails closed without replacing the result file.
 
@@ -86,7 +86,7 @@ enum: 0–8 for the original layout, or 0–10 with `hasDemoBuildTypes: true`. A
 `gameVersionMethod` with verified instruction-aligned offsets is required. The override is prepared
 with the other native writes, rejects overlaps, and appears as an additional entry in CLI `patches`.
 Invalid overrides fail before any planned DLL writes are applied. Target selection still uses the
-original DLL identity. The supplied 15.0 profile sets this override to 0.
+original DLL identity. The supplied 15.0 beta profile preserves the original build type.
 
 ## Paths, metadata and launcher settings
 
@@ -104,11 +104,11 @@ The version word selects the parser schema. The [November 13 beta qualification]
 The stock Unity 6000.4.11f1 fixture checks each definition against linked assemblies, generated C
 and linker symbols. [Reproduce the v39 test](../qualification/MetadataV39/README.md).
 
-**Path bases differ:** CLI resolves manifest launcher paths relative to the manifest's directory. GUI launcher paths follow its working directory. Explicit CLI paths are relative to the caller's working directory. For one manifest to work in both modes, keep its launcher tree next to it and start the GUI from that directory, or use suitable absolute paths. CLI requires a separate, nonempty clean-launcher input, distinct from the game destinations and manifest. It does not verify that your override matches the game's Unity version.
+Both interfaces resolve launcher paths relative to the selected manifest. Explicit CLI paths are relative to the caller's working directory. A replacement launcher must be a separate, nonempty file. Callers supplying one are responsible for matching Unity. Use `--patch-only` to leave an existing launcher in place.
 
-Native game-file destinations must be distinct from one another and from the manifest and clean-launcher input. Game-file alias checks run before native loading; all relevant inputs and destinations are checked again before saving. CLI checks resolve symbolic links/junctions and compare Windows file identities, including hardlinks. These checks do not make multi-file native saves transactional.
+Game destinations, the manifest and launcher input must be distinct. The CLI checks Windows file identities and rejects reports targeting known inputs or recovery data. ModPatch refuses linked destinations. Standalone saves retain verified originals under `.modpatch/originals` and publish `.modpatch/state.json` before replacing files. The DLL is installed last. The journal tracks the original, transaction input and intended output hashes. Unpatch can resume a partial operation if all observed hashes are known.
 
-GUI and CLI IL2CPP loading normalize only a temporary parser copy; loading or a failed load leaves runtime metadata unchanged. GUI saves the selected header after an explicit patch or version edit saves its assembly, checking metadata for external changes before either write. CLI `--metadata-mode write` (default) saves the selected header during the save stage, while `preserve` never writes runtime metadata. Patching does not create original-file backups. Preserve originals before patching. GUI unpacking requires fresh, structurally valid x64 DLL output from a successful Unlicense process and retains the replaced DLL in a unique `GameAssembly.dll.before-unpack-*.bak` file.
+Loading uses a private parser copy. The GUI and CLI default to writing the selected header during a patch or explicit version edit. The GUI preservation control and CLI `--metadata-mode preserve` keep the runtime file unchanged. GUI unpacking retains its own `GameAssembly.dll.before-unpack-*.bak` copy. Keep this file.
 
 ## Native method patches
 
@@ -168,7 +168,9 @@ Do not interpret a missing-method warning as successful application of that meth
 
 ## Results and qualification
 
-During CLI preparation, applied edits are reported as `prepared` until the assembly save succeeds; skipped outcomes retain their reason. Reports can show changes after a failed save, so do not use a single patch status as a transaction result. The CLI's process exit code and overall result indicate whether the operation succeeded.
+Result schema 1 includes the tool and definition identity, original and effective build types, on-disk and parser metadata versions, launcher mode, `plannedFiles`, `modifiedFiles`, and machine-readable `error.code` on failure. Each configured outcome has `source: configured` and a zero-based `patchMethodIndex`. A build-type override has a separate source and null index. Only accept a complete report with success and exit code zero. A ModLaunch-managed save uses the launcher's originals and writes a temporary unsuccessful `pending-commit` checkpoint for recovery before replacing files.
+
+Inspection distinguishes `original` (no ModPatch record), `version-edited`, `reverted`, `patched`, `changed` and `recovery-required`. An absent receipt cannot prove stock game files. A player-compatible receipt requires a numeric version, a positive parser version and at least one configured write. Records are capped at 1 MiB. Legacy DLL recovery must reproduce the full base SHA-256. Standalone restoration reports `backup` for a portable backup or `dll-only` when the older installation lacks companion originals.
 
 Before using a custom profile, retain the original DLL hash, game/version evidence, parser settings, unique pattern matches and saved-copy comparison. Verify untouched data as well as intended edits.
 

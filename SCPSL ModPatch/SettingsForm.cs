@@ -2,9 +2,8 @@
 {
     public partial class SettingsForm : Form
     {
-        const string CONFIG_FILENAME = @".\config.json";
+        static readonly string CONFIG_FILENAME = Path.GetFullPath("config.json");
         Configuration _config;
-        bool _requireRestart;
 
         public SettingsForm()
         {
@@ -53,29 +52,16 @@
             _config.AutoUpdatePatchInfo = autoUpdatePatchInfoCheckBox.Checked;
 
 
-            if (_config.CustomPatchInfoEnable != customPatchInfoCheckBox.Checked)
-                _requireRestart = true;
             _config.CustomPatchInfoEnable = customPatchInfoCheckBox.Checked;
-
-            if (_config.CustomPatchInfoPath != customPatchInfoPathTextBox.Text)
-                _requireRestart = true;
             _config.CustomPatchInfoPath = customPatchInfoPathTextBox.Text;
 
             _config.SaveConfiguration(CONFIG_FILENAME);
-
-            if (_requireRestart)
-                ShowRestartWarning();
         }
 
         private void ResetSettings()
         {
             UpdateSettings(new Configuration());
             ApplySettings();
-        }
-
-        private void ShowRestartWarning()
-        {
-            MessageBox.Show("Restart ModPatch to load the selected patch definitions.", "Restart required", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void applyButton_Click(object sender, EventArgs e)

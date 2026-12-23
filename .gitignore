@@ -365,6 +365,5 @@ FodyWeavers.xsd
 
 # Custom directories
 /SCPSL ModPatch/Build_Binaries
-scripts/
-tests/
-tools/
+# Keep release scripts, offline tests and audit tool sources reproducible.
+# Generated build output stays ignored by the bin, obj and artifacts rules above.

@@ -10,6 +10,7 @@ namespace SCPSL_ModPatch
         readonly string _fileName;
         readonly string _folderPath;
         readonly Func<IProgress<int>, CancellationToken, Task>? _downloadAction;
+        readonly bool _launcher;
 
         public DownloadForm(string url, string filePath)
         {
@@ -22,10 +23,14 @@ namespace SCPSL_ModPatch
             fileNameTextBox.Text = string.Format(fileNameTextBox.Text, _fileName, url);
         }
 
-        internal DownloadForm(string url, string filePath, Func<IProgress<int>, CancellationToken, Task> downloadAction)
+        internal DownloadForm(string url, string filePath, Func<IProgress<int>, CancellationToken, Task> downloadAction,
+            bool launcher = false)
             : this(url, filePath)
         {
             _downloadAction = downloadAction;
+            _launcher = launcher;
+            if (launcher)
+                downloadProgressBar.Style = ProgressBarStyle.Marquee;
         }
 
         private async void DownloadForm_Shown(object? sender, EventArgs e)
@@ -55,8 +60,11 @@ namespace SCPSL_ModPatch
                 {
                     if (IsDisposed || DownloadCancellationToken.IsCancellationRequested)
                         return;
-                    if (MessageBox.Show(this, $"Unlicense could not be downloaded or verified.\r\n\r\n{ex.Message}\r\n\r\n" +
-                        "You can also select a local Unlicense executable in Open settings.", "Download failed",
+                    string message = _launcher
+                        ? $"The clean launcher could not be downloaded.\r\n\r\n{ex.Message}"
+                        : $"Unlicense could not be downloaded or verified.\r\n\r\n{ex.Message}\r\n\r\n" +
+                          "You can also select a local Unlicense executable in Open settings.";
+                    if (MessageBox.Show(this, message, "Download failed",
                         MessageBoxButtons.RetryCancel, MessageBoxIcon.Error) == DialogResult.Retry)
                         continue;
                     DialogResult = DialogResult.Cancel;

@@ -23,9 +23,16 @@ Older versions of the game are built with Mono and can be modified without addit
 1. Download a program archive from [Releases](https://github.com/AnomalyLabsIO/SCPSL-ModPatch/releases) and extract its entire contents.
 2. Close the game and back up your game installation.
 3. Open `SCPSL ModPatch.exe`, select **Open settings**, choose the root game folder (containing `SCPSL.exe`), and select **Apply settings**.
-4. Select **Load game**, then **Patch game**, and follow any prompts.
+4. Leave the patch profile on **Auto**, select **Load game**, check the detected version, then select **Patch game**.
 
 For protected game DLLs, the program will ask to download and run [Unlicense](https://github.com/ergrelet/unlicense).
+
+### Restoring a game
+
+Use **Unpatch game** to undo a standalone patch or version edit. Keep the `.modpatch` directory with the game. Version 3.3 saves the originals of files it changes there. Recovery checks their SHA-256 hashes and refuses to overwrite unexpected changes. If saving was interrupted, run Unpatch before trying again. Verified originals remain available after restoration.
+
+For earlier patches, ModPatch can sometimes reconstruct just `GameAssembly.dll` from its embedded record. You may still need original copies of the launcher, metadata or Unity settings. When **ModLaunch** owns the backup, use its Unpatch command. Updated ModLaunch builds can import the portable backup on first use.
+
 ### Command line:
 
 You can also patch a game without opening the graphical interface. Run this from the extracted program folder:
@@ -36,11 +43,20 @@ You can also patch a game without opening the graphical interface. Run this from
 
 The command writes a JSON result to the specified path. Its parent folder must already exist. Use `--help` to see command-line help.
 
+| Command | Purpose |
+| --- | --- |
+| `inspect` | Identify a game or read its installed receipt, build type, parser and recovery status. |
+| `validate` | Check the definition file for companion use without a game directory. |
+| `plan` | Use the same inputs as `patch` to preview changes without saving game files. |
+| `patch` | Apply the selected profile. |
+| `verify` | Check recorded writes and standalone backups. Supply `--patch-info` to also check the exact definitions. |
+| `unpatch` | Restore a standalone backup or a recoverable legacy DLL. Check `restoreScope` and warnings in the report. |
+
 | Option | Description |
 | --- | --- |
-| `--game-dir PATH` | Required. The root game folder. |
-| `--result PATH` | Required for patching. Where to save the JSON result. |
-| `--patch-info PATH` | Use custom patch definitions. Defaults to `patchinfo.json` beside the program. |
+| `--game-dir PATH` | Root game folder for all commands except `validate` and help. |
+| `--result PATH` | JSON output path. Required except for help. |
+| `--patch-info PATH` | Definitions for inspect, plan, patch, validate or an explicit definition check during verify. |
 | `--profile LABEL` | Select a game profile by its exact name. Usually detected automatically. |
 | `--clean-launcher PATH` | Use a matching clean launcher instead of the bundled one. |
 | `--patch-only` | Patch the game files while keeping the existing `SCPSL.exe`. |
@@ -65,7 +81,7 @@ wine "./SCPSL ModPatch.exe"
 ```
 - Proton, install [Protontricks](https://github.com/Matoking/protontricks#usage), then:
 ```bash
-protontricks-launch "./SCPSL ModPatch.exe
+protontricks-launch "./SCPSL ModPatch.exe"
 ```
 The .NET 6 download requires **Windows .NET 6 Desktop Runtime (x64)** installed in the same Wine/Proton prefix.
 

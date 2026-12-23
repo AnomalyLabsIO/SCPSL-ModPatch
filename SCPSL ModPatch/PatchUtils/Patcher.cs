@@ -138,7 +138,7 @@ namespace SCPSL_ModPatch.PatchUtils
             return true;
         }
 
-        private string PreparePatchData(string patchData)
+        internal static string PreparePatchData(string patchData, bool interactive)
         {
             StringBuilder patchDataSB = new StringBuilder(patchData);
 
@@ -146,7 +146,7 @@ namespace SCPSL_ModPatch.PatchUtils
             patchDataSB.Replace("[RET]", "C3");
 
             MatchCollection matches = Regex.Matches(patchDataSB.ToString(), @"\[FASM:(.*?)!\]");
-            bool isFasmExisting = FASM.IsFasmExisting(_interactive);
+            bool isFasmExisting = FASM.IsFasmExisting(interactive);
             if (!isFasmExisting && matches.Count > 0)
             {
                 throw new InvalidDataException("FASM Assembler binary was not found. No patches were applied.");
@@ -158,7 +158,7 @@ namespace SCPSL_ModPatch.PatchUtils
                 string hexInstructions;
                 try
                 {
-                    hexInstructions = FASM.AssembleToHex(mnemonics, _interactive);
+                    hexInstructions = FASM.AssembleToHex(mnemonics, interactive);
                     patchDataSB.Replace(fasmKeyword, hexInstructions);
                 }
                 catch (Exception ex)
@@ -184,7 +184,7 @@ namespace SCPSL_ModPatch.PatchUtils
         private void PlanFunctionPatch(BinaryPatchPlan plan, int functionOffset, PatchMethodInfo patchMethod, int index, ref NativeMethodMap? methodMap)
         {
             string rawUserPatchData = patchMethod.patchData;
-            string hexPatchData = PreparePatchData(rawUserPatchData);
+            string hexPatchData = PreparePatchData(rawUserPatchData, _interactive);
 
             byte[] patchData;
             try
@@ -265,7 +265,7 @@ namespace SCPSL_ModPatch.PatchUtils
                     if (!doesFunctionNotExist)
                     {
                         outcomes.Add(new PatchOutcome(patchMethod.name, "skipped-fallback",
-                            $"Fallback patch is not needed because ({notExistsFunctionName}) exists."));
+                            $"Fallback patch is not needed because ({notExistsFunctionName}) exists.", i));
                         continue;
                     }
                 }
@@ -274,14 +274,14 @@ namespace SCPSL_ModPatch.PatchUtils
                     if (!patchMethod.nowarning)
                         throw new InvalidDataException($"Couldn't find ({patchMethod.name}); no patches were applied.");
                     outcomes.Add(new PatchOutcome(patchMethod.name, "skipped-optional",
-                        "The method was not found."));
+                        "The method was not found.", i));
                     continue;
                 }
 
                 try
                 {
                     PlanFunctionPatch(plan, functionOffset, patchMethod, i, ref methodMap);
-                    outcomes.Add(new PatchOutcome(patchMethod.name, "applied", "The patch was applied."));
+                    outcomes.Add(new PatchOutcome(patchMethod.name, "applied", "The patch was applied.", i));
                 }
                 catch (Exception ex)
                 {
@@ -301,11 +301,27 @@ namespace SCPSL_ModPatch.PatchUtils
                 int offset = checked(GetOffsetFromFuncName(reader.name) + reader.typeOffset);
                 string name = reader.name + " (build type override)";
                 plan.Add(reader.name, offset, 1, new[] { nativeType }, source: "buildTypeOverride");
-                outcomes.Add(new PatchOutcome(name, "applied", $"Build type set to {type} ({nativeType})."));
+                outcomes.Add(new PatchOutcome(name, "applied", $"Build type set to {type} ({nativeType}).", null, "buildTypeOverride"));
             }
             _il2cppManager.InvalidateNativeMethodMap();
             _writes.AddRange(plan.Apply());
             _patchOutcomes.AddRange(outcomes);
+            IsPatch = true;
+        }
+
+        internal bool HasWrites => _writes.Count != 0;
+        internal bool IsPatch { get; private set; }
+        internal string GameDirectory => Path.GetDirectoryName(Path.GetFullPath(_gameAssemblyPath))!;
+
+        internal string StageAssembly(string patchInfoSha256, string destination) =>
+            PatchStamp.Save(_gameAssemblyPath, _gameAssemblyData, _il2cppManager.SavedAssemblySha256,
+                _il2cppManager.OriginalAssemblySha256, patchInfoSha256, _versionRangeInfo,
+                _versionRangeInfo.methods.gameVersionMethod == null ? null : GetGameVersion(), _writes, destination, IsPatch);
+
+        internal void Saved(string hash)
+        {
+            _il2cppManager.SavedAssemblySha256 = hash;
+            _writes.Clear();
         }
 
         /// <summary>

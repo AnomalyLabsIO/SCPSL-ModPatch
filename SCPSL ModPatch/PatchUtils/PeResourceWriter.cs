@@ -10,6 +10,8 @@ internal static class PeResourceWriter
 {
     internal static void Update(string path, byte[] data, byte[] source)
     {
+        if (data.Length > ModPatchResourceReader.MaxPayloadSize)
+            throw new InvalidDataException("ModPatch resource exceeds the player limit of 1 MiB.");
         IntPtr update = BeginUpdateResourceW(path, false);
         if (update == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
         if (!UpdateResourceW(update, (IntPtr)ModPatchResourceReader.RawDataType, ModPatchResourceReader.ResourceName, 0, data, (uint)data.Length))

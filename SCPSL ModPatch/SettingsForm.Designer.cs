@@ -163,7 +163,7 @@
             CustomPatchInfoGroupBox.Size = new Size(450, 75);
             CustomPatchInfoGroupBox.TabIndex = 4;
             CustomPatchInfoGroupBox.TabStop = false;
-            CustomPatchInfoGroupBox.Text = "Custom patch definitions (advanced; restart required)";
+            CustomPatchInfoGroupBox.Text = "Custom patch definitions (advanced)";
             // 
             // browseCustomPatchInfoPathButton
             // 
@@ -197,10 +197,12 @@
             // openJsonFileDialog
             // 
             openJsonFileDialog.Filter = "JSON files|*.json|All files|*.*";
+            openJsonFileDialog.RestoreDirectory = true;
             // 
             // openExeFileDialog
             // 
             openExeFileDialog.Filter = "EXE files|*.exe|All files|*.*";
+            openExeFileDialog.RestoreDirectory = true;
             // 
             // SettingsForm
             // 

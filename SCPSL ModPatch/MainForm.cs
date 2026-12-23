@@ -1,3 +1,4 @@
+using SCPSL_ModPatch.CommandLine;
 using SCPSL_ModPatch.IL2Cpp;
 using SCPSL_ModPatch.PatchUtils;
 
@@ -5,84 +6,60 @@ namespace SCPSL_ModPatch
 {
     public partial class MainForm : Form
     {
-        const string PATCHINFO_FILENAME = @".\patchinfo.json";
-
-        const string IL2CPP_IS_NOT_LOADED_MESSAGE = "The game is not loaded. Please press Load game first.";
-        const string IL2CPP_IS_LOADING_MESSAGE = "The game is loading. Please wait and try again.";
-        const string GAME_PATH_IS_EMPTY_MESSAGE = "Choose your game folder in Open settings, then press Load game.";
-        const string GAME_PATH_IS_INVALID_MESSAGE = "The game folder does not exist. In Open settings, choose the folder containing SCPSL.exe and SCPSL_Data.";
-        const string IL2CPP_LOADED_FOR_DIFFERENT_VERSIONS_MESSAGE = "The loaded game does not match the selected profile or folder. Please load the game again.";
-        const string GAME_VERSION_IS_NULL = "Can't change the game version because there is no information in the patch info or it was loaded " +
-            "with an error.";
+        static readonly string BundledPatchInfo = Path.Combine(AppContext.BaseDirectory, "patchinfo.json");
+        static readonly HttpClient LauncherClient = new();
 
         Configuration _config;
         PatchInfo _patchInfo;
-
-        string GamePath { get => _config.GameFolder_Path; }
-        string GameAssemblyPath { get => @$"{GamePath}\GameAssembly.dll"; }
+        string GamePath => _config.GameFolder_Path;
+        string GameAssemblyPath => Path.Combine(GamePath, "GameAssembly.dll");
+        string PatchInfoPath => _config.CustomPatchInfoEnable ? _config.CustomPatchInfoPath : BundledPatchInfo;
 
         PatchSession? _patchSession;
-        string? _loadedAssemblyPath;
         GameVersion? _gameVersion;
-        readonly string _defaultGameVersionString;
-        bool _isIl2cppLoading = false;
-        bool _isPatchInfoUpdating = false;
+        GameInstallation? _installation;
+        bool _busy;
 
-        private void ClearLoadedGame()
-        {
-            _patchSession = null;
-            _loadedAssemblyPath = null;
-            _gameVersion = null;
-            ChangeVersionTextBoxLines(1, _defaultGameVersionString);
-        }
+        bool CanEdit => _installation is { Managed: false, Status: "original" or "version-edited" or "reverted" };
 
         public MainForm()
         {
             InitializeComponent();
             _config = SettingsForm.GetConfiguration();
-            _defaultGameVersionString = versionTextBox.Lines[1];
-            if (_config.CustomPatchInfoEnable)
-                _patchInfo = GetPatchInfo(_config.CustomPatchInfoPath);
-            else if (_config.AutoUpdatePatchInfo && !File.Exists(PATCHINFO_FILENAME))
-                _patchInfo = new PatchInfo();
-            else
-                _patchInfo = GetPatchInfo(PATCHINFO_FILENAME);
-
+            _patchInfo = !_config.CustomPatchInfoEnable && _config.AutoUpdatePatchInfo && !File.Exists(BundledPatchInfo)
+                ? new PatchInfo() : GetPatchInfo(PatchInfoPath);
             UpdateVersionComboBox();
-            versionComboBox.SelectedIndexChanged += (_, _) => UpdateControls();
+            versionComboBox.SelectedIndexChanged += (_, _) =>
+            {
+                ClearLoadedGame();
+                UpdateControls();
+            };
+            patchInfoToolTip.SetToolTip(keepLauncher, "Skip the clean launcher when you already have a compatible SCPSL.exe.");
+            patchInfoToolTip.SetToolTip(keepMetadata, "Use a private metadata copy when loading. Patching and version edits leave the file unchanged.");
+            InspectInstallation();
             UpdateControls();
         }
 
         private async void MainForm_Shown(object? sender, EventArgs e)
         {
-            if (!_config.CustomPatchInfoEnable && _config.AutoUpdatePatchInfo && !File.Exists(PATCHINFO_FILENAME))
+            if (!_config.CustomPatchInfoEnable && _config.AutoUpdatePatchInfo && !File.Exists(BundledPatchInfo))
                 await UpdatePatchInfoAsync();
         }
 
         private PatchInfo GetPatchInfo(string patchInfoPath)
         {
-            if (string.IsNullOrEmpty(patchInfoPath))
-            {
-                MessageBox.Show("No custom patch definitions file is selected. In Open settings, choose a patchinfo.json file or disable custom patch definitions, then restart.",
-                    "Patch definitions not selected", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return new PatchInfo();
-            }
-            if (!File.Exists(patchInfoPath))
-            {
-                MessageBox.Show($"Patch definitions were not found:\r\n{patchInfoPath}\r\n\r\nRestore the bundled patchinfo.json or use the download button. For custom definitions, check the path in Open settings, then restart.",
-                    "Patch definitions not found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return new PatchInfo();
-            }
             try
             {
+                if (string.IsNullOrWhiteSpace(patchInfoPath))
+                    throw new InvalidDataException("Choose a patchinfo.json file in Open settings or disable custom patch definitions.");
                 PatchInfo patchInfo = PatchInfo.Parse(File.ReadAllBytes(patchInfoPath));
                 PatchTargetResolver.Validate(patchInfo);
                 return patchInfo;
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Could not load patch definitions from:\r\n{patchInfoPath}\r\n\r\n{ex.Message}\r\n\r\n" +
-                    "Restore the bundled patchinfo.json or download it again. For a custom file, check its path and contents in Open settings, then restart.",
+                MessageBox.Show(this, $"Could not load patch definitions from\r\n{patchInfoPath}\r\n\r\n{ex.Message}\r\n\r\n" +
+                    "Restore the bundled patchinfo.json or download it again. For a custom file, check its path and contents in Open settings.",
                     "Patch definitions could not be loaded", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return new PatchInfo();
             }
@@ -90,27 +67,77 @@ namespace SCPSL_ModPatch
 
         private void UpdateVersionComboBox()
         {
-            if (versionComboBox.Items.Count > 0)
-                versionComboBox.Items.Clear();
+            versionComboBox.Items.Clear();
+            versionComboBox.Items.Add("Auto");
             versionComboBox.Items.AddRange(_patchInfo.versionRanges);
+            versionComboBox.SelectedIndex = 0;
+        }
+
+        private void ClearLoadedGame()
+        {
+            _patchSession = null;
+            _gameVersion = null;
+        }
+
+        private void InspectInstallation()
+        {
+            _installation = null;
+            if (!Directory.Exists(GamePath))
+            {
+                installationStatus.Text = "Choose your game folder in Open settings.";
+                return;
+            }
+            try
+            {
+                _installation = GameInstallation.Inspect(GamePath);
+                installationStatus.Text = _installation switch
+                {
+                    { Managed: true } => "ModLaunch manages this installation. Use ModLaunch to update or restore it.",
+                    { Status: "recovery-required" } => "An operation was interrupted. Use Unpatch game to restore saved files.",
+                    { Status: "changed" } => "Game files changed after the last save. Restore matching files and press Load game to check again.",
+                    { Status: "patched" } => "Patched",
+                    { Status: "version-edited" } => "Version edited. Game patches have not been applied.",
+                    { Status: "reverted" } => "Version edits reverted. A ModPatch record remains.",
+                    _ => "No ModPatch record"
+                };
+                if (!_installation.Managed && _installation.CanUnpatch)
+                    installationStatus.Text += _installation.DllOnly
+                        ? "\r\nThe original launcher and metadata may be unavailable."
+                        : "\r\nA backup is available.";
+            }
+            catch (Exception ex)
+            {
+                installationStatus.Text = $"Could not inspect the game. {ex.Message}";
+            }
         }
 
         private void UpdateControls()
         {
-            bool busy = _isIl2cppLoading || _isPatchInfoUpdating;
-            il2cppButton.Enabled = !busy && _patchInfo.versionRanges.Length > 0;
-            versionComboBox.Enabled = !busy;
-            openSettingsButton.Enabled = !busy;
-            updatePatchInfoButton.Enabled = !busy && !_config.CustomPatchInfoEnable;
-            bool loaded = !busy && IsIl2cppLoadedForSelectedVersionRange();
-            patchButton.Enabled = loaded;
-            changeVersionButton.Enabled = loaded && _gameVersion?.type.HasValue == true;
+            il2cppButton.Enabled = !_busy && _patchInfo.versionRanges.Length > 0;
+            versionComboBox.Enabled = !_busy;
+            openSettingsButton.Enabled = !_busy;
+            updatePatchInfoButton.Enabled = !_busy && !_config.CustomPatchInfoEnable;
+            keepLauncher.Enabled = keepMetadata.Enabled = !_busy && CanEdit;
+            patchButton.Enabled = !_busy && CanEdit && _patchSession != null;
+            changeVersionButton.Enabled = patchButton.Enabled && _gameVersion?.type.HasValue == true &&
+                _patchSession?.Target.methods.gameVersionMethod != null;
+            unpatchButton.Enabled = !_busy && _installation is { Managed: false, CanUnpatch: true };
             patchInfoToolTip.SetToolTip(updatePatchInfoButton, _config.CustomPatchInfoEnable
                 ? "Disable custom patch definitions in settings to download from GitHub."
                 : "Download the latest patch definitions from GitHub. This does not update the program.");
             patchInfoToolTip.SetToolTip(openSettingsButton, string.IsNullOrWhiteSpace(GamePath)
                 ? "Choose the folder containing SCPSL.exe and SCPSL_Data."
                 : GamePath);
+
+            string? buildType = _gameVersion?.type?.ToString() ?? _installation?.GameBuildType;
+            string? version = _gameVersion?.ToString() ?? _installation?.GameVersion;
+            versionTextBox.Text = (buildType == null ? "Game version" : $"Game version ({buildType})") +
+                "\r\n" + (version ?? "Not loaded");
+            string? profile = _patchSession?.Target.ToString() ?? _installation?.Profile;
+            int? schema = _patchSession?.Target.metadataVersion ?? _installation?.MetadataVersion;
+            string metadata = _patchSession is { MetadataNormalizedForParser: true } session
+                ? $"Loaded v{session.OriginalMetadataVersion}  ·  Parser v{schema}" : $"Metadata v{schema}";
+            detectedProfile.Text = profile == null ? string.Empty : $"Detected profile  {profile}  ·  {metadata}";
         }
 
         private async void updatePatchInfoButton_Click(object sender, EventArgs e)
@@ -120,24 +147,24 @@ namespace SCPSL_ModPatch
 
         private async Task UpdatePatchInfoAsync()
         {
-            if (_isIl2cppLoading || _isPatchInfoUpdating || _config.CustomPatchInfoEnable)
+            if (_busy || _config.CustomPatchInfoEnable)
                 return;
 
-            _isPatchInfoUpdating = true;
+            _busy = true;
             UpdateControls();
             try
             {
-                _patchInfo = await Updater.UpdatePatchInfoAsync(PATCHINFO_FILENAME);
+                _patchInfo = await Updater.UpdatePatchInfoAsync(BundledPatchInfo);
                 ClearLoadedGame();
                 UpdateVersionComboBox();
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "Patch info update failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, ex.Message, "Patch info update failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
-                _isPatchInfoUpdating = false;
+                _busy = false;
                 UpdateControls();
             }
         }
@@ -146,36 +173,44 @@ namespace SCPSL_ModPatch
         {
             using SettingsForm settingsForm = new SettingsForm();
             settingsForm.ShowDialog(this);
+            string previousGamePath = GamePath;
+            string previousPatchInfo = PatchInfoPath;
             _config = SettingsForm.GetConfiguration();
-            if (_patchSession != null && !string.Equals(_loadedAssemblyPath, GameAssemblyPath, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(previousGamePath, GamePath, StringComparison.OrdinalIgnoreCase))
+            {
                 ClearLoadedGame();
+                versionComboBox.SelectedIndex = 0;
+                keepLauncher.Checked = keepMetadata.Checked = false;
+            }
+            if (!string.Equals(previousPatchInfo, PatchInfoPath, StringComparison.OrdinalIgnoreCase) || _patchInfo.versionRanges.Length == 0)
+            {
+                ClearLoadedGame();
+                _patchInfo = GetPatchInfo(PatchInfoPath);
+                UpdateVersionComboBox();
+            }
+            InspectInstallation();
             UpdateControls();
         }
 
         private async void il2cppButton_Click(object sender, EventArgs e)
         {
-            if (string.IsNullOrEmpty(GamePath) || !Directory.Exists(GamePath))
+            ClearLoadedGame();
+            InspectInstallation();
+            if (!CanEdit)
             {
-                MessageBox.Show(GAME_PATH_IS_INVALID_MESSAGE, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                UpdateControls();
+                MessageBox.Show(this, installationStatus.Text, "Game status", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            _isIl2cppLoading = true;
+            _busy = true;
             UpdateControls();
-            var initButtonText = il2cppButton.Text;
             il2cppButton.Text = "Loading game...";
-            ClearLoadedGame();
-
             try
             {
-                PatchSession session = await PatchSession.LoadAsync(GamePath, _patchInfo,
-                    versionComboBox.SelectedItem as VersionRangeInfo);
-                _patchSession = session;
-                _loadedAssemblyPath = GameAssemblyPath;
-                versionComboBox.SelectedItem = session.Target;
-                _gameVersion = session.Target.methods.gameVersionMethod == null ? null : session.DetectedVersion;
-                if (session.DetectedVersion.HasValue)
-                    ChangeVersionTextBoxLines(1, session.DetectedVersion.Value.ToString());
+                // Only a user-selected profile overrides automatic parser selection.
+                _patchSession = await PatchSession.LoadAsync(GamePath, _patchInfo, versionComboBox.SelectedItem as VersionRangeInfo);
+                _gameVersion = _patchSession.DetectedVersion;
             }
             catch (FileIsProtectedException)
             {
@@ -183,147 +218,182 @@ namespace SCPSL_ModPatch
                 {
                     Unpacker unpacker = new Unpacker(_config.Unlicense_Path, GameAssemblyPath);
                     await unpacker.UnpackGameAssemblyAsync(this);
+                    InspectInstallation();
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(ex.Message, "Game unpacking failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, ex.Message, "Game unpacking failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "Game load failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(this, ex.Message, "Game load failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
             {
-                il2cppButton.Text = initButtonText;
-                _isIl2cppLoading = false;
+                il2cppButton.Text = "Load game";
+                _busy = false;
                 UpdateControls();
             }
         }
 
-        private void ChangeVersionTextBoxLines(int i, string value)
+        private async void patchButton_Click(object sender, EventArgs e)
         {
-            var textLines = versionTextBox.Lines;
-            textLines[i] = value;
-            versionTextBox.Lines = textLines;
+            await SaveChangesAsync(null);
         }
 
-        private PatchSession? GetLoadedGame()
+        private async void changeVersionButton_Click(object sender, EventArgs e)
         {
-            if (_isIl2cppLoading)
-            {
-                MessageBox.Show(IL2CPP_IS_LOADING_MESSAGE, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return null;
-            }
-
-            if (_patchSession == null || !_patchSession.Manager.IsIl2cppLoaded)
-            {
-                MessageBox.Show(IL2CPP_IS_NOT_LOADED_MESSAGE, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return null;
-            }
-
-            if (string.IsNullOrEmpty(GamePath))
-            {
-                MessageBox.Show(GAME_PATH_IS_EMPTY_MESSAGE, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return null;
-            }
-
-            if (!IsIl2cppLoadedForSelectedVersionRange())
-            {
-                MessageBox.Show(IL2CPP_LOADED_FOR_DIFFERENT_VERSIONS_MESSAGE, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return null;
-            }
-
-            return _patchSession;
-        }
-
-        private void patchButton_Click(object sender, EventArgs e)
-        {
-            if (GetLoadedGame() is not { } session)
+            if (_patchSession == null || _gameVersion?.type == null)
                 return;
-
-            Patcher patcher = new Patcher(GameAssemblyPath, session.AssemblyData, session.Manager, session.Target);
-            bool saveStarted = false;
             try
             {
-                patcher.PatchGameAssembly();
-                saveStarted = true;
-                session.SaveGameAssemblyAndMetadata(patcher);
-                bool launcherReplaced = patcher.ReplaceLauncher(GamePath);
-                MessageBox.Show(launcherReplaced
-                    ? "GameAssembly.dll was patched and SCPSL.exe was replaced with the clean launcher.\r\n\r\nNative game files are not backed up automatically."
-                    : "GameAssembly.dll was patched, but SCPSL.exe was not replaced. Patching is incomplete.\r\n\r\nRestore your original files before retrying, or supply the matching clean launcher and replace SCPSL.exe manually.",
-                    launcherReplaced ? "Patch complete" : "Launcher replacement skipped", MessageBoxButtons.OK,
-                    launcherReplaced ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                using var editor = new ChangeVersionForm(_gameVersion.Value,
+                    _patchSession.Target.methods.gameVersionMethod?.hasDemoBuildTypes == true);
+                editor.ShowDialog(this);
+                GameVersion requested = editor.version;
+                if (editor.versionChanged && !requested.Equals(_gameVersion.Value))
+                    await SaveChangesAsync(requested);
             }
             catch (Exception ex)
             {
-                MessageBox.Show((saveStarted
-                    ? "Saving the patch or replacing the launcher failed. Some game files may have changed; restore your original files before retrying.\r\n\r\n"
-                    : "Patch preparation failed. No game files were saved.\r\n\r\n") + ex.Message,
-                    "Patch failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                ClearLoadedGame();
-                UpdateControls();
+                MessageBox.Show(this, ex.Message, "Version change failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
-        private void changeVersionButton_Click(object sender, EventArgs e)
+        private byte[]? PrepareLauncher(PatchSession session)
         {
-            if (GetLoadedGame() is not { } session)
-                return;
-
-            if (_gameVersion == null)
+            var profile = session.Target;
+            if (string.IsNullOrWhiteSpace(profile.cleanLauncherPath))
+                throw new InvalidDataException("The selected profile has no clean launcher path.");
+            string path = Path.GetFullPath(profile.cleanLauncherPath, Path.GetDirectoryName(Path.GetFullPath(PatchInfoPath))!);
+            CheckInputs(session, path);
+            if (!File.Exists(path))
             {
-                MessageBox.Show(GAME_VERSION_IS_NULL, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
+                string? url = profile.cleanLauncherUrl;
+                if (string.IsNullOrWhiteSpace(url))
+                    throw new FileNotFoundException($"The selected profile needs a clean launcher at\r\n{path}");
+                if (MessageBox.Show(this, $"The matching clean launcher is missing. Download it from\r\n{url}\r\n\r\n" +
+                    "Declining leaves the game unchanged.", "Clean launcher required", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    return null;
 
-            if (!_gameVersion.Value.type.HasValue)
-            {
-                MessageBox.Show("This legacy release version is detected from native code and metadata. Changing it is not supported.",
-                    "Version detection is read-only", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
+                byte[] data = Array.Empty<byte>();
+                using var download = new DownloadForm(url, path, async (_, token) =>
+                {
+                    data = await LauncherClient.GetByteArrayAsync(url, token);
+                    if (data.Length == 0) throw new InvalidDataException("The downloaded launcher is empty.");
+                }, launcher: true);
+                if (download.ShowDialog(this) != DialogResult.OK)
+                    return null;
 
-            ChangeVersionForm changeVersionForm;
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                string temp = path + $".{Guid.NewGuid():N}.tmp";
+                try
+                {
+                    File.WriteAllBytes(temp, data);
+                    File.Move(temp, path);
+                }
+                finally { File.Delete(temp); }
+            }
+            CheckInputs(session, path);
+            byte[] launcher = File.ReadAllBytes(path);
+            if (launcher.Length == 0) throw new InvalidDataException("The clean launcher is empty.");
+            return launcher;
+        }
+
+        private void CheckInputs(PatchSession session, string? launcher = null)
+        {
+            string[] paths = { GameAssemblyPath, session.MetadataPath, Path.Combine(GamePath, "SCPSL.exe"),
+                Path.Combine(GamePath, "UnityPlayer.dll"), Path.Combine(GamePath, UnityBundleVersionCorrection.RelativePath), PatchInfoPath };
+            HeadlessCommand.EnsureDistinctNativeFiles(launcher == null ? paths : paths.Append(launcher).ToArray());
+        }
+
+        private async Task SaveChangesAsync(GameVersion? edit)
+        {
+            if (_busy || !CanEdit || _patchSession is not { } session)
+                return;
+            _busy = true;
+            UpdateControls();
             try
             {
-                changeVersionForm = new ChangeVersionForm(_gameVersion.Value,
-                    session.Target.methods.gameVersionMethod?.hasDemoBuildTypes == true);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(ex.Message, "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
-            changeVersionForm.ShowDialog();
-            changeVersionForm.Dispose();
+                byte[]? launcher = null;
+                if (edit == null && !keepLauncher.Checked)
+                {
+                    launcher = PrepareLauncher(session);
+                    if (launcher == null) return;
+                }
+                else CheckInputs(session);
 
-            if (!changeVersionForm.versionChanged)
-                return;
+                var patcher = new Patcher(GameAssemblyPath, session.AssemblyData, session.Manager, session.Target);
+                if (edit is GameVersion version) patcher.ChangeGameVersion(version);
+                else patcher.PatchGameAssembly();
 
-            Patcher patcher = new Patcher(GameAssemblyPath, session.AssemblyData, session.Manager, session.Target);
-            try
-            {
-                patcher.ChangeGameVersion(changeVersionForm.version);
-                session.SaveGameAssemblyAndMetadata(patcher);
+                installationStatus.Text = "Saving changes...";
+                bool writeMetadata = !keepMetadata.Checked;
+                await Task.Run(() => session.Commit(patcher, launcher, writeMetadata));
+                if (edit.HasValue)
+                    _gameVersion = edit;
+                else
+                {
+                    ClearLoadedGame();
+                    string result = patcher.PatchOutcomes.Any(item => item.Status == "applied")
+                        ? "GameAssembly.dll was patched." : "No native patches applied for this profile.";
+                    string launcherMessage = launcher == null ? "SCPSL.exe was left unchanged." : "The clean launcher was installed.";
+                    MessageBox.Show(this, $"{result} {launcherMessage}", "Patch complete",
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
             }
             catch (Exception ex)
             {
                 ClearLoadedGame();
-                MessageBox.Show(ex.Message, "Version change failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                UpdateControls();
-                return;
+                MessageBox.Show(this, ex.Message, edit.HasValue ? "Version change failed" : "Patch failed",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
-            _gameVersion = changeVersionForm.version;
-            ChangeVersionTextBoxLines(1, _gameVersion.Value.ToString());
+            finally
+            {
+                InspectInstallation();
+                _busy = false;
+                UpdateControls();
+            }
         }
 
-        private bool IsIl2cppLoadedForSelectedVersionRange() =>
-            _patchSession != null && _patchSession.Target == versionComboBox.SelectedItem &&
-            string.Equals(_loadedAssemblyPath, GameAssemblyPath, StringComparison.OrdinalIgnoreCase);
+        private async void unpatchButton_Click(object sender, EventArgs e)
+        {
+            InspectInstallation();
+            UpdateControls();
+            if (!unpatchButton.Enabled || _installation == null) return;
+            string action = _installation.DllOnly
+                ? "Restore GameAssembly.dll and any other backed-up files? The original launcher and metadata may be unavailable."
+                : "Restore the backed-up game files? This undoes the saved patches and version edits.";
+            if (MessageBox.Show(this, $"{action}\r\n\r\n{GamePath}", "Unpatch game", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                return;
+            _busy = true;
+            ClearLoadedGame();
+            UpdateControls();
+            installationStatus.Text = "Restoring game files...";
+            try
+            {
+                await Task.Run(() => GameInstallation.Unpatch(GamePath));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, ex.Message, "Restore failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                InspectInstallation();
+                _busy = false;
+                UpdateControls();
+            }
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (_busy && e.CloseReason == CloseReason.UserClosing)
+                e.Cancel = true;
+            base.OnFormClosing(e);
+        }
     }
 }

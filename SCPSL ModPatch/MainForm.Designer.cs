@@ -37,6 +37,11 @@
             updatePatchInfoButton = new Button();
             patchInfoToolTip = new ToolTip(components);
             patchButton = new Button();
+            unpatchButton = new Button();
+            installationStatus = new Label();
+            detectedProfile = new Label();
+            keepLauncher = new CheckBox();
+            keepMetadata = new CheckBox();
             changeVersionButton = new Button();
             versionTextBox = new TextBox();
             versionChangerBox = new GroupBox();
@@ -47,11 +52,11 @@
             // il2cppButton
             // 
             il2cppButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            il2cppButton.Location = new Point(10, 257);
+            il2cppButton.Location = new Point(10, 347);
             il2cppButton.Margin = new Padding(3, 2, 3, 2);
             il2cppButton.Name = "il2cppButton";
             il2cppButton.Size = new Size(511, 40);
-            il2cppButton.TabIndex = 3;
+            il2cppButton.TabIndex = 5;
             il2cppButton.Text = "Load game";
             il2cppButton.UseVisualStyleBackColor = true;
             il2cppButton.Click += il2cppButton_Click;
@@ -80,7 +85,7 @@
             versionGroupBox.Size = new Size(511, 47);
             versionGroupBox.TabIndex = 1;
             versionGroupBox.TabStop = false;
-            versionGroupBox.Text = "Patch profile (auto-selected when possible)";
+            versionGroupBox.Text = "Initial patch profile";
             // 
             // versionComboBox
             // 
@@ -109,19 +114,68 @@
             // patchButton
             // 
             patchButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            patchButton.Location = new Point(10, 301);
+            patchButton.Location = new Point(10, 391);
             patchButton.Margin = new Padding(2);
             patchButton.Name = "patchButton";
-            patchButton.Size = new Size(511, 40);
-            patchButton.TabIndex = 4;
+            patchButton.Size = new Size(328, 40);
+            patchButton.TabIndex = 6;
             patchButton.Text = "Patch game";
             patchButton.UseVisualStyleBackColor = true;
             patchButton.Click += patchButton_Click;
+            //
+            // unpatchButton
+            //
+            unpatchButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            unpatchButton.Location = new Point(344, 391);
+            unpatchButton.Name = "unpatchButton";
+            unpatchButton.Size = new Size(177, 40);
+            unpatchButton.TabIndex = 7;
+            unpatchButton.Text = "Unpatch game";
+            unpatchButton.UseVisualStyleBackColor = true;
+            unpatchButton.Click += unpatchButton_Click;
+            //
+            // installationStatus
+            //
+            installationStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            installationStatus.AutoEllipsis = true;
+            installationStatus.Location = new Point(10, 275);
+            installationStatus.Name = "installationStatus";
+            installationStatus.Size = new Size(511, 39);
+            installationStatus.TextAlign = ContentAlignment.MiddleCenter;
+            installationStatus.UseMnemonic = false;
+            //
+            // detectedProfile
+            //
+            detectedProfile.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            detectedProfile.AutoEllipsis = true;
+            detectedProfile.Location = new Point(5, 83);
+            detectedProfile.Name = "detectedProfile";
+            detectedProfile.Size = new Size(502, 23);
+            detectedProfile.TextAlign = ContentAlignment.MiddleCenter;
+            detectedProfile.UseMnemonic = false;
+            //
+            // keepLauncher
+            //
+            keepLauncher.AutoSize = true;
+            keepLauncher.Location = new Point(15, 319);
+            keepLauncher.Name = "keepLauncher";
+            keepLauncher.TabIndex = 3;
+            keepLauncher.Text = "Keep existing SCPSL.exe";
+            keepLauncher.UseVisualStyleBackColor = true;
+            //
+            // keepMetadata
+            //
+            keepMetadata.AutoSize = true;
+            keepMetadata.Location = new Point(236, 319);
+            keepMetadata.Name = "keepMetadata";
+            keepMetadata.TabIndex = 4;
+            keepMetadata.Text = "Keep global-metadata.dat unchanged";
+            keepMetadata.UseVisualStyleBackColor = true;
             // 
             // changeVersionButton
             // 
             changeVersionButton.Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            changeVersionButton.Location = new Point(5, 90);
+            changeVersionButton.Location = new Point(5, 112);
             changeVersionButton.Margin = new Padding(2);
             changeVersionButton.Name = "changeVersionButton";
             changeVersionButton.Size = new Size(502, 45);
@@ -151,29 +205,34 @@
             // 
             versionChangerBox.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             versionChangerBox.Controls.Add(versionTextBox);
+            versionChangerBox.Controls.Add(detectedProfile);
             versionChangerBox.Controls.Add(changeVersionButton);
             versionChangerBox.Location = new Point(10, 106);
             versionChangerBox.Margin = new Padding(2);
             versionChangerBox.Name = "versionChangerBox";
             versionChangerBox.Padding = new Padding(2);
-            versionChangerBox.Size = new Size(511, 140);
+            versionChangerBox.Size = new Size(511, 162);
             versionChangerBox.TabIndex = 2;
             versionChangerBox.TabStop = false;
-            versionChangerBox.Text = "Detected game version";
+            versionChangerBox.Text = "Game details";
             // 
             // MainForm
             // 
             AutoScaleDimensions = new SizeF(96F, 96F);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(530, 352);
+            ClientSize = new Size(530, 442);
             Controls.Add(versionChangerBox);
+            Controls.Add(keepLauncher);
+            Controls.Add(keepMetadata);
+            Controls.Add(installationStatus);
+            Controls.Add(unpatchButton);
             Controls.Add(patchButton);
             Controls.Add(versionGroupBox);
             Controls.Add(il2cppButton);
             Controls.Add(openSettingsButton);
             Icon = (Icon)resources.GetObject("$this.Icon");
             Margin = new Padding(3, 2, 3, 2);
-            MinimumSize = new Size(546, 391);
+            MinimumSize = new Size(546, 481);
             Name = "MainForm";
             StartPosition = FormStartPosition.CenterScreen;
             Text = "SCPSL ModPatch";
@@ -182,6 +241,7 @@
             versionChangerBox.ResumeLayout(false);
             versionChangerBox.PerformLayout();
             ResumeLayout(false);
+            PerformLayout();
         }
 
         #endregion
@@ -189,6 +249,11 @@
         private Button openSettingsButton;
         private GroupBox versionGroupBox;
         private Button patchButton;
+        private Button unpatchButton;
+        private Label installationStatus;
+        private Label detectedProfile;
+        private CheckBox keepLauncher;
+        private CheckBox keepMetadata;
         private Button changeVersionButton;
         private TextBox versionTextBox;
         private GroupBox versionChangerBox;
