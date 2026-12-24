@@ -1,0 +1,9 @@
+Unity player launchers
+
+The executables in clean_launchers/<Unity version>/SCPSL.exe are Unity player
+launchers from Unity Technologies. Unity's applicable software terms govern
+these executables:
+https://unity.com/legal/editor-terms-of-service/software
+
+The 6000.0.43f1 launcher's embedded copyright notice is:
+(c) 2005-2025 Unity Technologies. All rights reserved.

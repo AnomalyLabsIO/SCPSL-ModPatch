@@ -1,0 +1,88 @@
+name: Build and package
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: |
+            6.0.x
+            10.0.x
+
+      - name: Build both Windows x64 packages
+        shell: pwsh
+        run: ./scripts/package.ps1 -Package Both
+
+      - name: Validate bundled definitions with both packaged executables
+        shell: pwsh
+        run: |
+          foreach ($name in 'SCPSL.ModPatch.dotnet6.0', 'SCPSL.ModPatch.Standalone.x64') {
+            $dir = Join-Path $env:RUNNER_TEMP $name
+            Expand-Archive -LiteralPath "artifacts/release/$name.zip" -DestinationPath $dir
+            & "$dir/SCPSL ModPatch.exe" validate --result "$dir/validation.json" | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "$name validation failed." }
+          }
+
+      - name: Upload .NET 6 compatibility ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: artifacts/release/SCPSL.ModPatch.dotnet6.0.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload .NET 10 standalone ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: artifacts/release/SCPSL.ModPatch.Standalone.x64.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: Keep matching sources and checksums for ModLaunch imports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: modpatch-sources-and-checksums
+          path: |
+            artifacts/release/SCPSL.ModPatch.sources.*.zip
+            artifacts/release/SCPSL.ModPatch.*.zip.sha256
+          if-no-files-found: error
+
+  release-assets:
+    needs: package
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: SCPSL.ModPatch.*.zip
+          path: release
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Attach both ZIPs to the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload --repo "$GITHUB_REPOSITORY" -- "$RELEASE_TAG" \
+            release/SCPSL.ModPatch.dotnet6.0.zip \
+            release/SCPSL.ModPatch.Standalone.x64.zip
